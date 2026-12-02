@@ -720,7 +720,7 @@
     {
       "from": "helper",
       "to": "storage",
-      "why": "checks the data folder's lock"
+      "why": "checks its data-folder lock and records session-history digests"
     },
     {
       "from": "helper",
@@ -1060,7 +1060,7 @@
     {
       "from": "placed",
       "to": "helper",
-      "why": "reads whether git is there"
+      "why": "reads worker facts and requests verified completion history"
     },
     {
       "from": "placed",

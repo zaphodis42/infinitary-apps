@@ -41,7 +41,11 @@ import { runbookSkillFilesSchema } from "./runbooks";
 import { sourceIdentitySchema } from "./selfSource";
 import { placedCompactionSchema } from "./summaryPoint";
 import { heldSignInSchema, taskBrowserFactSchema, taskBrowserFrameSchema } from "./taskBrowser";
-import { toolObservationSchema } from "./toolCompletion";
+import {
+  TOOL_OBSERVATION_HISTORY_MAX,
+  toolObservationHistorySchema,
+  toolObservationSchema,
+} from "./toolCompletion";
 import {
   bundledRefSchema,
   bundleSchema,
@@ -1313,6 +1317,18 @@ export const workOrders = {
         .array(z.object({ tool: z.string(), waitedMs: z.number().int().nonnegative() }))
         .max(100),
     }),
+  },
+  /** A bounded, source-checked completion prefix, only for a current byte-zero activation. */
+  "inf:session:completion-history": {
+    effect: "read",
+    request: z.tuple([
+      z.object({
+        task: placedTaskIdSchema,
+        stream: z.string().min(1).max(255),
+        through: z.number().int().positive().max(TOOL_OBSERVATION_HISTORY_MAX),
+      }),
+    ]),
+    response: z.object({ history: toolObservationHistorySchema.nullable() }),
   },
   /**
    * Lets go of the live client at an idle boundary; the next prompt

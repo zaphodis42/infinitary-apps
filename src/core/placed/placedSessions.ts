@@ -3,6 +3,7 @@ import { speaksChangePresentations, speaksKnowledge, speaksSeed } from "@shared/
 import { COMPUTER, HERE, PLACE_SAID } from "@shared/deviceNames";
 import { awayWord, type ComputerReach } from "@shared/devices";
 import type { FmEvent } from "@shared/events";
+import { TOOL_OBSERVATION_HISTORY_MAX, type ToolObservation } from "@shared/toolCompletion";
 import { said, saidLine } from "@shared/i18n/said";
 import type { InvokeRequest, InvokeResponse, WorkInvokeChannel } from "@shared/ipc";
 import { type ComputerSignIns, signInPlace } from "@shared/signIns";
@@ -41,6 +42,7 @@ import type {
   SessionSpec,
 } from "../session/session";
 import type { SecretUsesElsewhere } from "../session/tools";
+import { CompletionOrderingGapError } from "../storage/taskRepetitionStore";
 import type { TaskRecord, TaskRetentionFields } from "../storage/taskRecords";
 import { type KeptJobs, keptJobsAt } from "../tasks/keptJobs";
 import { TaskService } from "../tasks/taskService";
@@ -134,6 +136,7 @@ const SECRET_BRINGS_ELSEWHERE = contractChange("secret-brings-elsewhere");
 /** Jobs the captain asked to keep running past a close (`kept-jobs.md`). */
 const KEPT_JOBS = contractChange("kept-jobs");
 const JOINED_CREW_PROMPT = contractChange("joined-crew-prompt");
+const COMPLETION_HISTORY = contractChange("completion-history");
 /** The idle form of the detach order (`idle-let-go.md`). */
 const IDLE_LET_GO = contractChange("idle-let-go");
 
@@ -1386,7 +1389,15 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
         // A continuation still needs its final tail, even when its client exited.
         if (type !== "continuation_ended") placed.record.cancelLive();
       }
-      await session.take(event);
+      try {
+        await session.take(event);
+      } catch (caught) {
+        if (!(caught instanceof CompletionOrderingGapError) || event.type !== "tool_observation")
+          throw caught;
+        const replayed = await this.replayCompletionHistory(placed, session, event, caught);
+        if (!replayed) throw caught;
+        await session.take(event);
+      }
       placed.through = record.seq;
       await this.settleSaid(placed);
       if (type === "turn_ended" || type === "continuation_ended") this.reopenIfOwed(placed);
@@ -1413,6 +1424,50 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
     // What the computer forgets once told it was kept is in every copy in reach first.
     if (placed.kept > keptBefore) await this.options.beforeKept?.();
     return { through: placed.through, kept: placed.kept };
+  }
+
+  private async replayCompletionHistory(
+    placed: Placed,
+    session: PlacedSession,
+    event: ToolObservation,
+    gap: CompletionOrderingGapError,
+  ): Promise<boolean> {
+    const through = event.sequence - 1;
+    if (
+      gap.stream !== event.stream ||
+      gap.received !== event.sequence ||
+      gap.expected > through ||
+      through < 1 ||
+      through > TOOL_OBSERVATION_HISTORY_MAX ||
+      !this.listsChange(placed.deviceId, COMPLETION_HISTORY)
+    )
+      return false;
+    const response = workOrders["inf:session:completion-history"].response.parse(
+      await this.options.devices.ask(placed.deviceId, "inf:session:completion-history", [
+        { task: placed.task, stream: event.stream, through },
+      ]),
+    );
+    const history = response.history;
+    if (
+      !history ||
+      history.stream !== event.stream ||
+      history.activatedAt.offset !== 0 ||
+      history.activatedAt.sequence !== 0 ||
+      history.through !== through ||
+      history.observations.length !== through
+    )
+      return false;
+    for (let index = 0; index < history.observations.length; index += 1) {
+      const observation = history.observations[index];
+      if (
+        observation?.sequence !== index + 1 ||
+        observation.stream !== event.stream ||
+        !observation.source.startsWith(`${event.stream}:`)
+      )
+        return false;
+    }
+    for (const observation of history.observations) await session.take(observation);
+    return true;
   }
 
   async answerReads(taskId: string): Promise<AnsweredWait[]> {

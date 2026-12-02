@@ -20,6 +20,7 @@ An incomplete or unavailable source supplies no positive repetition evidence.
 `SessionCompletionStore` owns the derived `completions.sqlite` adjunct in the task root, outside the copied session-record folder, including its source cursors, in-flight argument digests and pending compact observations.
 Each whole source line atomically commits its byte position, affected in-flight pairing and pending observation.
 A previously checkpointed source is rejected before content fingerprinting.
+New byte-zero stream activations keep a digest of the session identity and a rolling digest of derived observations, not their contents, so a later read can verify a bounded prefix against the transcript.
 A conversation's file name is its stable stream identity, so moving the task folder rebinds its location without recounting the kept recovery copy.
 If the existing deletion owner replaces a transcript, observation anchors at its new end and discards incomplete pairing, without replaying the rewritten content or inventing new completions.
 The source's call and record references stay available for inspection, while transport identifiers and timestamps are excluded from content identity.
@@ -42,13 +43,17 @@ Delivered guidance retires the previous observation period's operation rows with
 Normal compaction, including Claude's compact summary, does not reset counts.
 
 The consumer accepts each stream's durable sequence in order, ignores redelivery and refuses gaps until the existing recovery path supplies them.
+For a worker event gap, the home asks only the current session for a prefix of at most 64 observations; the worker rebuilds it from the transcript only when its completion index records byte-zero activation and the source still reproduces the indexed digest. The indexed source prefix must be no more than 16 MiB, and the stream no more than 4,096 indexed observations.
+The home accepts only a complete, contiguous, stream-matched prefix with that activation proof, then sends every observation through the existing session listener and `TaskService` owner.
+Legacy indexes, nonzero activation, changed or missing transcripts, and malformed prefixes still refuse without advancing either cursor.
 Its transaction commits the processed sequence, affected operation row, notice identity and the inbox's once-named wake together.
 The work-side source acknowledges its pending observation only after its downstream owner has kept it.
 A crash therefore retries the same notice identity without incrementing counts or rehashing pictures.
 This is logical notice deduplication through the existing inbox, not an exactly-once promise about model execution.
 
 A work computer retains observations in the existing numbered outbox before acknowledging its local source.
-`PlacedSessions` already waits at event gaps and rejects duplicate delivery before the home consumes observations.
+The recovery read does not change either outer event sequence or the outbox acknowledgement; the current event still passes the strict inner sequence guard before the worker forgets it.
+Older computers do not answer the new read order, so their gaps remain blocked as before.
 The work computer always sends these observations, since it takes work only from a home on its own contract major.
 The home never fingerprints its copied transcript again.
 

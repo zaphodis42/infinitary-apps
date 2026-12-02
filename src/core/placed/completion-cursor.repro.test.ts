@@ -1,0 +1,616 @@
+import {
+  appendFileSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import Database from "better-sqlite3";
+import { PROTOCOL_VERSION } from "@shared/connection";
+import { type RepetitionNotice, type ToolObservation } from "@shared/toolCompletion";
+import { type PlacedEvent, placedEventRecordSchema, workRequests } from "@shared/work";
+import { expect, it } from "vitest";
+import { fakeSession } from "../../../tests/helpers/fakeSession";
+import { scratchDir } from "../../../tests/helpers/scratchDirs";
+import { PlacedTasks } from "../helper/placedTasks";
+import { SessionHost } from "../helper/sessionHost";
+import { appPathsFor, crewmatePlacedDir } from "../paths";
+import { PI_CONTROL_PROFILE as profile } from "../pi/controlProfile";
+import { followCompletions } from "../session/followCompletions";
+import { openInMemoryDatabase } from "../storage/db";
+import { InboxStore } from "../storage/inboxStore";
+import { SessionCompletionStore } from "../storage/sessionCompletionStore";
+import { seedTask } from "../tasks/seedTask";
+import { TaskService } from "../tasks/taskService";
+import { PlacedLedger } from "./placedLedger";
+import { PlacedSession } from "./placedSession";
+import { PlacedSessions } from "./placedSessions";
+import { WorkDevices } from "./workDevices";
+
+const task = "synthetic-task";
+const device = "synthetic-worker";
+const stream = "current.jsonl";
+const prior = "previous.jsonl";
+type HistoryMode =
+  | "none"
+  | "old-worker"
+  | "unadvertised-home"
+  | "valid"
+  | "unproven"
+  | "truncated"
+  | "tampered-source"
+  | "tampered-activation"
+  | "legacy-index"
+  | "missing-proof"
+  | "wrong-record"
+  | "bad-stream"
+  | "bad-order"
+  | "duplicate-conflict"
+  | "incomplete"
+  | "unproven-response";
+const observe = (sequence: number, file = stream): ToolObservation => ({
+  type: "tool_observation",
+  stream: file,
+  sequence,
+  source: `${file}:${sequence}`,
+  at: sequence,
+  fact: {
+    kind: "completed",
+    callId: `read-${sequence}`,
+    toolName: "read",
+    operation: `read-path-${sequence}`,
+    result: `read-content-${sequence}`,
+    failed: false,
+  },
+});
+const noExternal = async () => {
+  throw new Error("Unexpected external order or account binding");
+};
+
+function proofTrace(observation: unknown): void {
+  if (process.env.INFINITARY_COMPLETION_PROOF_TRACE === "1")
+    console.info("Synthetic completion recovery proof:", JSON.stringify(observation));
+}
+
+function sourceEntries(count: number): unknown[] {
+  const entries: unknown[] = [{ type: "session", id: "synthetic-session", version: 1 }];
+  for (let sequence = 1; sequence <= count; sequence += 1) {
+    if ([3, 12].includes(sequence)) {
+      entries.push({
+        type: "message",
+        id: `guidance-${sequence}`,
+        timestamp: sequence,
+        message: { role: "user", content: "Continue with the verified files." },
+      });
+      continue;
+    }
+    const repeated = [1, 2, 4, 5, 6, 25].includes(sequence);
+    const callId = `call-${sequence}`;
+    entries.push(
+      {
+        type: "message",
+        id: `${callId}-start`,
+        timestamp: sequence * 2,
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "toolCall",
+              id: callId,
+              name: "read",
+              arguments: repeated ? { path: "shared.txt" } : { path: `file-${sequence}.txt` },
+            },
+          ],
+        },
+      },
+      {
+        type: "message",
+        id: `${callId}-end`,
+        timestamp: sequence * 2 + 1,
+        message: {
+          role: "toolResult",
+          toolCallId: callId,
+          toolName: "read",
+          content: repeated ? "permission denied" : `content-${sequence}`,
+          isError: repeated,
+        },
+      },
+    );
+  }
+  return entries;
+}
+
+async function scenario(
+  hasPrefix: boolean,
+  historyMode: HistoryMode,
+  run: (s: {
+    attempt: () => Promise<void>;
+    state: () => {
+      through: number;
+      kept: number;
+      ended: number;
+      cursor: number | undefined;
+      previous: number | undefined;
+      streaming: boolean;
+      workerKept: number;
+      pending: number[];
+      repetitionCount: number | undefined;
+      noticeCount: number;
+      inboxCount: number;
+    };
+    notices: RepetitionNotice[];
+    generated: ToolObservation[];
+    duplicate: () => void;
+    requests: number[][];
+    historyRequests: number[];
+    refusals: string[];
+    beforeOutbox: Buffer;
+    outbox: () => Buffer;
+    ready: () => boolean;
+  }) => Promise<void>,
+) {
+  const root = scratchDir("completion-cursor-");
+  const db = openInMemoryDatabase();
+  const tasks = new TaskService({ db });
+  const inbox = new InboxStore(db);
+  const notices: RepetitionNotice[] = [];
+  const enqueue = (notice: RepetitionNotice) => {
+    notices.push(notice);
+    inbox.enqueueWake(
+      "firstmate",
+      {
+        once: notice.identity,
+        facts: {
+          kind: "possible-repetition",
+          task: { id: task, title: "Check desktop fixture files" },
+          notice,
+          usage: null,
+        },
+      },
+      "agent",
+      task,
+    );
+  };
+  seedTask(tasks, { id: task, title: "Check desktop fixture files", status: "running", deviceId: device });
+  for (let seq = 1; seq <= 15; seq++) tasks.observeTool(task, observe(seq, prior), enqueue);
+  if (hasPrefix)
+    for (let seq = 1; seq <= 24; seq++) tasks.observeTool(task, observe(seq), enqueue);
+
+  const paths = appPathsFor(join(root, "home"));
+  const ledger = new PlacedLedger(crewmatePlacedDir(paths, task));
+  ledger.keepPlace(155, 147);
+  const devices = new WorkDevices();
+  const idle = { task, open: true, closed: false, seq: 303 };
+  const workerFiles = new PlacedTasks(join(root, "worker"));
+  const sourcePath = join(workerFiles.folders(task).sessions, stream);
+  const journalPath = join(workerFiles.folders(task).root, "completions.sqlite");
+  const generated: ToolObservation[] = [];
+  let completionIndex: SessionCompletionStore | undefined;
+  let worker!: SessionHost;
+  const historyRequests: number[] = [];
+  devices.attach({
+    ask: async (_id, name, args) => {
+      if (name === "inf:session:roster")
+        return { tasksDir: join(root, "worker", "tasks"), tasks: [idle] };
+      if (name === "inf:session:completion-history") {
+        historyRequests.push((args as [{ through: number }])[0].through);
+        const answer = (await worker.answer(name, args)) as {
+          history: {
+            stream: string;
+            activatedAt: { offset: number; sequence: number };
+            through: number;
+            observations: ToolObservation[];
+          } | null;
+        };
+        const history = answer.history;
+        if (!history) return answer;
+        if (historyMode === "bad-stream")
+          return {
+            history: {
+              ...history,
+              observations: history.observations.map((event, index) =>
+                index === 0 ? { ...event, stream: prior } : event,
+              ),
+            },
+          };
+        if (historyMode === "bad-order")
+          return { history: { ...history, observations: [...history.observations].reverse() } };
+        if (historyMode === "duplicate-conflict") {
+          const first = history.observations[0];
+          if (!first || first.fact.kind !== "completed") return answer;
+          return {
+            history: {
+              ...history,
+              observations: [
+                first,
+                { ...first, fact: { ...first.fact, result: "conflicting-result" } },
+                ...history.observations.slice(2),
+              ],
+            },
+          };
+        }
+        if (historyMode === "incomplete")
+          return { history: { ...history, observations: history.observations.slice(0, -1) } };
+        if (historyMode === "unproven-response")
+          return { history: { ...history, activatedAt: { offset: 1, sequence: 0 } } };
+        return answer;
+      }
+      return noExternal();
+    },
+    onWorkDevice: () => () => {},
+    onViewDevice: () => () => {},
+    welcomedNow: () => ({
+      versions: [[
+        device,
+        {
+          contract: PROTOCOL_VERSION,
+          takesWork: true,
+          changes: historyMode === "old-worker" ? [] : ["completion-history"],
+        },
+      ]],
+      work: [device],
+      views: [],
+    }),
+  });
+  const receiver = new PlacedSessions({
+    tasks,
+    paths,
+    devices,
+    profiles: { pi: profile },
+    deviceName: () => "Synthetic worker",
+    projectName: () => undefined,
+    now: Date.now,
+    broadcastEvent: () => {},
+  });
+  const placed = receiver["load"](task, device);
+  const session = new PlacedSession(
+    {
+      task,
+      backend: "pi",
+      recordDir: join(root, "record"),
+      callbacks: undefined,
+      order: noExternal,
+      inReach: () => false,
+      takesIdleLetGo: () => false,
+      copy: async () => {},
+      interrupted: () => "interrupted",
+      unheard: () => "unheard",
+      released: () => {},
+    },
+    profile,
+    { sessionId: "synthetic-session", backend: "pi", controlProfile: profile, streaming: false },
+  );
+  placed.session = session;
+  const unfollow = await followCompletions(
+    session,
+    (event) => {
+      if (event.type === "tool_observation") tasks.observeTool(task, event, enqueue);
+    },
+    Date.now,
+    false,
+  );
+
+  if (historyMode !== "none") {
+    mkdirSync(dirname(sourcePath), { recursive: true });
+    writeFileSync(sourcePath, `${JSON.stringify({ type: "session", id: "synthetic-session", version: 1 })}\n`);
+    const baseline = historyMode === "unproven" ? readFileSync(sourcePath).byteLength : 0;
+    const store = (completionIndex = new SessionCompletionStore(journalPath, () => 1_000));
+    store.activate(sourcePath, baseline);
+    appendFileSync(sourcePath, `${sourceEntries(43).slice(1).map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+    store.scan(sourcePath, (event) => generated.push(event));
+    if (historyMode === "truncated") {
+      const content = readFileSync(sourcePath);
+      writeFileSync(sourcePath, content.subarray(0, Math.floor(content.length / 2)));
+    }
+    if (historyMode === "tampered-source") {
+      const content = readFileSync(sourcePath);
+      const position = content.indexOf("content-43");
+      if (position < 0) throw new Error("Synthetic source record was not found");
+      const fd = openSync(sourcePath, "r+");
+      const replacement = Buffer.from("content-44");
+      writeSync(fd, replacement, 0, replacement.length, position);
+      closeSync(fd);
+    }
+    if (historyMode === "tampered-activation") {
+      const content = readFileSync(sourcePath);
+      const position = content.indexOf("synthetic-session");
+      if (position < 0) throw new Error("Synthetic activation record was not found");
+      const fd = openSync(sourcePath, "r+");
+      const replacement = Buffer.from("synthetic-sessioN");
+      writeSync(fd, replacement, 0, replacement.length, position);
+      closeSync(fd);
+    }
+    if (historyMode === "legacy-index" || historyMode === "missing-proof") {
+      store.close();
+      completionIndex = undefined;
+      const legacy = new Database(journalPath);
+      if (historyMode === "legacy-index") legacy.prepare("DROP TABLE completion_history").run();
+      else legacy.prepare("DELETE FROM completion_history WHERE stream = ?").run(stream);
+      legacy.close();
+    }
+  }
+  const recordPath = historyMode === "wrong-record" ? join(dirname(sourcePath), prior) : sourcePath;
+  const held = workerFiles;
+  const records = Array.from({ length: 156 }, (_, i) => {
+    const seq = 148 + i;
+    let event: PlacedEvent = { type: "turn_closed" };
+    if (seq === 156) event = { type: "turn_started", turn: 1, orderId: "synthetic-prompt" };
+    if (seq >= 157 && seq <= 175) {
+      const observations = generated.length === 43 ? generated : Array.from({ length: 43 }, (_, index) => observe(index + 1));
+      event = observations[seq - 157 + 24] as ToolObservation;
+    }
+    if (seq === 303) event = { type: "turn_ended", turn: 1, outcome: "done", undelivered: [] };
+    return placedEventRecordSchema.parse({ seq, at: seq, event });
+  });
+  held.append(task, records);
+  held.writeState(task, { seq: 303, kept: 147, turn: 1, closed: false });
+  const outbox = () => readFileSync(join(held.folders(task).root, "outbox.jsonl"));
+  const beforeOutbox = outbox();
+  const requests: number[][] = [];
+  const refusals: string[] = [];
+  let loseFirstAck = historyMode === "valid";
+  worker = new SessionHost({
+    tasks: held,
+    factories: {},
+    bind: noExternal,
+    homeChanges: () => historyMode === "unadvertised-home" ? [] : ["completion-history"],
+    log: (line) => refusals.push(line),
+    ask: async (channel, args) => {
+      if (channel !== "inf:work:events") return noExternal();
+      const [request] = workRequests[channel].request.parse(args);
+      requests.push(request.events.map(({ seq }) => seq));
+      const answer = await receiver.answer(device, channel, request);
+      if (loseFirstAck) {
+        loseFirstAck = false;
+        throw new Error("Synthetic acknowledgement loss after home commit");
+      }
+      return answer;
+    },
+  });
+  worker["hold"](task).session = fakeSession({ recordPath });
+  const query = db.prepare("SELECT sequence FROM task_repetition_cursors WHERE task_id = ? AND stream = ?");
+  const cursor = (file: string) => (query.get(task, file) as { sequence: number } | undefined)?.sequence;
+  const operation = generated.find((event) => event.fact.kind === "completed")?.fact;
+  const repetition = () => operation?.kind === "completed"
+    ? db.prepare("SELECT count FROM task_repetitions WHERE task_id = ? AND operation = ?")
+        .get(task, operation.operation) as { count: number } | undefined
+    : undefined;
+  const state = () => ({
+    through: placed.through,
+    ...ledger.place(),
+    cursor: cursor(stream),
+    previous: cursor(prior),
+    streaming: session.isStreaming(),
+    workerKept: held.state(task).kept,
+    pending: held.outbox(task, 0).map(({ seq }) => seq),
+    repetitionCount: repetition()?.count,
+    noticeCount: notices.length,
+    inboxCount: inbox.pending("firstmate").length,
+  });
+  try {
+    receiver["device"](device).roster = {
+      tasksDir: join(root, "worker", "tasks"),
+      browsers: false,
+      tasks: new Map([[task, idle]]),
+    };
+    devices["reached"].add(device);
+    await run({
+      state,
+      notices,
+      generated,
+      duplicate: () => {
+        for (const event of generated.slice(0, 25)) tasks.observeTool(task, event, enqueue);
+      },
+      requests,
+      historyRequests,
+      refusals,
+      beforeOutbox,
+      outbox,
+      ready: () => receiver.ready(device, task),
+      attempt: async () => {
+        worker.reached();
+        await worker["flushed"](worker["held"].get(task)!);
+        await placed.chain;
+      },
+    });
+  } finally {
+    await worker.close();
+    await unfollow();
+    completionIndex?.close();
+    await receiver.stopCopies();
+    db.close();
+  }
+}
+
+it("replays only source-backed byte-zero history through TaskService before the terminal event", async () => {
+  await scenario(false, "valid", async ({ attempt, state, notices, generated, duplicate, historyRequests, requests, ready }) => {
+    expect(generated).toHaveLength(43);
+    expect(generated.slice(0, 24).filter(({ fact }) => fact.kind === "guidance")).toHaveLength(2);
+    expect(generated.slice(0, 24).filter(({ fact }) => fact.kind === "completed")).toHaveLength(22);
+    await attempt();
+    const afterLostAck = state();
+    expect(afterLostAck).toEqual({
+      through: 303,
+      kept: 303,
+      ended: 303,
+      cursor: 43,
+      previous: 15,
+      streaming: false,
+      workerKept: 147,
+      pending: Array.from({ length: 156 }, (_, i) => 148 + i),
+      repetitionCount: 1,
+      noticeCount: 1,
+      inboxCount: 1,
+    });
+    await attempt();
+    const afterRetry = state();
+    expect(afterRetry).toEqual({
+      through: 303,
+      kept: 303,
+      ended: 303,
+      cursor: 43,
+      previous: 15,
+      streaming: false,
+      workerKept: 303,
+      pending: [],
+      repetitionCount: 1,
+      noticeCount: 1,
+      inboxCount: 1,
+    });
+    expect(historyRequests).toEqual([24]);
+    expect(requests).toHaveLength(2);
+    expect(notices.map(({ count }) => count)).toEqual([3]);
+    expect(ready()).toBe(true);
+    duplicate();
+    expect(state().repetitionCount).toBe(1);
+    expect(state().noticeCount).toBe(1);
+    expect(state().inboxCount).toBe(1);
+    proofTrace({
+      stream,
+      activation: { offset: 0, sequence: 0 },
+      prefix: {
+        first: generated[0]?.sequence,
+        through: historyRequests[0],
+        last: generated[23]?.sequence,
+        guidance: generated.slice(0, 24).filter(({ fact }) => fact.kind === "guidance").length,
+        completions: generated.slice(0, 24).filter(({ fact }) => fact.kind === "completed").length,
+      },
+      afterLostAck: {
+        homeThrough: afterLostAck.through,
+        taskEnded: afterLostAck.ended,
+        cursor: afterLostAck.cursor,
+        previousCursor: afterLostAck.previous,
+        workerKept: afterLostAck.workerKept,
+        pendingOutboxCount: afterLostAck.pending.length,
+        repetitionCount: afterLostAck.repetitionCount,
+        noticeCount: afterLostAck.noticeCount,
+        inboxCount: afterLostAck.inboxCount,
+      },
+      afterRetry: {
+        homeThrough: afterRetry.through,
+        taskEnded: afterRetry.ended,
+        cursor: afterRetry.cursor,
+        previousCursor: afterRetry.previous,
+        workerKept: afterRetry.workerKept,
+        pendingOutboxCount: afterRetry.pending.length,
+        repetitionCount: afterRetry.repetitionCount,
+        noticeCount: afterRetry.noticeCount,
+        inboxCount: afterRetry.inboxCount,
+      },
+      historyRequests,
+      outerRequests: requests.length,
+      homeReady: ready(),
+      notices: notices.map(({ count, identity }) => ({ count, identity })),
+      duplicateReplay: {
+        repetitionCount: state().repetitionCount,
+        noticeCount: state().noticeCount,
+        inboxCount: state().inboxCount,
+      },
+    });
+  });
+});
+
+it("keeps a missing cursor blocked without byte-zero proof or an intact source", async () => {
+  for (const mode of [
+    "none",
+    "old-worker",
+    "unadvertised-home",
+    "unproven",
+    "truncated",
+    "tampered-source",
+    "tampered-activation",
+    "legacy-index",
+    "missing-proof",
+    "wrong-record",
+  ] as const) {
+    await scenario(false, mode, async ({ attempt, state, historyRequests, beforeOutbox, outbox }) => {
+      await attempt();
+      const refused = state();
+      expect(refused).toEqual({
+        through: 156,
+        kept: 155,
+        ended: 147,
+        cursor: undefined,
+        previous: 15,
+        streaming: true,
+        workerKept: 147,
+        pending: Array.from({ length: 156 }, (_, i) => 148 + i),
+        repetitionCount: undefined,
+        noticeCount: 0,
+        inboxCount: 0,
+      });
+      expect(historyRequests).toEqual(mode === "old-worker" ? [] : [24]);
+      const retained = outbox().equals(beforeOutbox);
+      expect(retained).toBe(true);
+      proofTrace({
+        refusedPrefix: mode,
+        homeThrough: refused.through,
+        taskEnded: refused.ended,
+        currentCursor: refused.cursor ?? null,
+        previousCursor: refused.previous,
+        workerKept: refused.workerKept,
+        pendingOutboxCount: refused.pending.length,
+        outboxRetained: retained,
+        historyRequests,
+      });
+    });
+  }
+});
+
+it.each(["bad-stream", "bad-order", "duplicate-conflict", "incomplete", "unproven-response"] as const)(
+  "refuses the %s prefix without advancing either cursor or terminal completion",
+  async (mode) => {
+    await scenario(false, mode, async ({ attempt, state, beforeOutbox, outbox }) => {
+      await attempt();
+      const refused = state();
+      expect(refused).toMatchObject({
+        through: 156,
+        kept: 155,
+        ended: 147,
+        cursor: undefined,
+        previous: 15,
+        streaming: true,
+        workerKept: 147,
+        repetitionCount: undefined,
+        noticeCount: 0,
+        inboxCount: 0,
+      });
+      const retained = outbox().equals(beforeOutbox);
+      expect(retained).toBe(true);
+      proofTrace({
+        refusedPrefix: mode,
+        homeThrough: refused.through,
+        taskEnded: refused.ended,
+        currentCursor: refused.cursor ?? null,
+        previousCursor: refused.previous,
+        workerKept: refused.workerKept,
+        outboxRetained: retained,
+      });
+    });
+  },
+);
+
+it("keeps the existing outbox and outer ledger control when the receiver already has inner 1–24", async () => {
+  await scenario(true, "none", async ({ attempt, state, requests, refusals, ready }) => {
+    await attempt();
+    expect(state()).toEqual({
+      through: 303,
+      kept: 303,
+      ended: 303,
+      cursor: 43,
+      previous: 15,
+      streaming: false,
+      workerKept: 303,
+      pending: [],
+      repetitionCount: undefined,
+      noticeCount: 0,
+      inboxCount: 0,
+    });
+    expect(ready()).toBe(true);
+    expect(requests).toHaveLength(1);
+    expect(refusals).toEqual([]);
+  });
+});

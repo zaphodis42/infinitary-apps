@@ -1,6 +1,12 @@
+import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { ToolObservation } from "@shared/toolCompletion";
+import {
+  TOOL_OBSERVATION_HISTORY_MAX,
+  toolObservationHistorySchema,
+  type ToolObservation,
+  type ToolObservationHistory,
+} from "@shared/toolCompletion";
 import Database from "better-sqlite3";
 import { completionDigest } from "../session/completionFingerprint";
 import {
@@ -14,9 +20,21 @@ import {
 
 /**
  * Work-side session record adjunct. The transcript remains the source; this
- * derived, disposable index owns its byte checkpoint, in-flight pair digests
- * and unacknowledged compact facts. No old transcript or image is retained.
+ * derived, disposable index owns its byte checkpoint, in-flight pair digests,
+ * unacknowledged compact facts and a digest bound to the byte-zero session
+ * identity and completion facts. No old transcript or image is retained.
  */
+const HISTORY_SOURCE_BYTES_MAX = 16 * 1024 * 1024;
+const HISTORY_OBSERVATIONS_MAX = 4_096;
+
+type HistoryCheckpoint = {
+  activation_offset: number;
+  activation_digest: string | null;
+  sequence: number;
+  digest: string;
+};
+type SourceCursor = { path: string; inode: number; offset: number; sequence: number };
+
 export class SessionCompletionStore {
   private readonly db: Database.Database;
   private tail: { path: string; state: SessionDeltaTail } | undefined;
@@ -40,6 +58,10 @@ export class SessionCompletionStore {
         stream TEXT NOT NULL, sequence INTEGER NOT NULL, fact TEXT NOT NULL,
         PRIMARY KEY (stream, sequence)
       );
+      CREATE TABLE IF NOT EXISTS completion_history (
+        stream TEXT PRIMARY KEY, activation_offset INTEGER NOT NULL, activation_digest TEXT,
+        sequence INTEGER NOT NULL, digest TEXT NOT NULL
+      );
     `);
   }
 
@@ -48,14 +70,93 @@ export class SessionCompletionStore {
     const stream = basename(path);
     const firstActivation = !this.db.prepare("SELECT 1 FROM cursors LIMIT 1").get();
     const inode = existsSync(path) ? statSync(path).ino : 0;
-    this.db
-      .prepare("INSERT OR IGNORE INTO cursors VALUES (?, ?, ?, ?, 0)")
-      .run(stream, path, inode, firstActivation ? (baseline ?? sessionCompleteOffset(path)) : 0);
+    const existing = this.db.prepare("SELECT 1 FROM cursors WHERE stream = ?").get(stream);
+    if (!existing) {
+      const offset = firstActivation ? (baseline ?? sessionCompleteOffset(path)) : 0;
+      this.db.transaction(() => {
+        this.db.prepare("INSERT INTO cursors VALUES (?, ?, ?, ?, 0)").run(stream, path, inode, offset);
+        this.db
+          .prepare("INSERT INTO completion_history VALUES (?, ?, NULL, 0, ?)")
+          .run(stream, offset, historySeed(stream, offset, ""));
+      })();
+    }
     // A task-folder move changes its path, not its durable conversation.
     // Rebind the location without treating its recorded calls as new work.
     this.db
       .prepare("UPDATE cursors SET path = ?, inode = ? WHERE stream = ? AND path <> ?")
       .run(path, inode, stream, path);
+  }
+
+  /** A gap is recoverable only from the same source activated at byte zero. */
+  static readHistory(
+    journalPath: string,
+    sourcePath: string,
+    through: number,
+  ): ToolObservationHistory | undefined {
+    if (
+      !Number.isSafeInteger(through) ||
+      through < 1 ||
+      through > TOOL_OBSERVATION_HISTORY_MAX ||
+      !existsSync(sourcePath)
+    )
+      return undefined;
+    let sourceDb: Database.Database | undefined;
+    let replay: SessionCompletionStore | undefined;
+    try {
+      sourceDb = new Database(journalPath, { readonly: true, fileMustExist: true });
+      const stream = basename(sourcePath);
+      const cursor = sourceDb
+        .prepare("SELECT path, inode, offset, sequence FROM cursors WHERE stream = ?")
+        .get(stream) as SourceCursor | undefined;
+      const proof = sourceDb
+        .prepare(
+          "SELECT activation_offset, activation_digest, sequence, digest FROM completion_history WHERE stream = ?",
+        )
+        .get(stream) as HistoryCheckpoint | undefined;
+      if (
+        !cursor ||
+        !proof ||
+        cursor.path !== sourcePath ||
+        proof.activation_offset !== 0 ||
+        proof.activation_digest === null ||
+        proof.sequence !== cursor.sequence ||
+        proof.sequence < through ||
+        proof.sequence > HISTORY_OBSERVATIONS_MAX ||
+        cursor.offset <= 0 ||
+        cursor.offset > HISTORY_SOURCE_BYTES_MAX
+      )
+        return undefined;
+      const source = statSync(sourcePath);
+      if (source.ino !== cursor.inode || source.size < cursor.offset) return undefined;
+      replay = new SessionCompletionStore(":memory:", () => 0);
+      replay.activate(sourcePath, 0);
+      const observations: ToolObservation[] = [];
+      replay.scan(sourcePath, (event) => observations.push(event), cursor.offset);
+      const rebuilt = replay.history(stream);
+      const rebuiltCursor = replay.db
+        .prepare("SELECT offset, sequence FROM cursors WHERE stream = ?")
+        .get(stream) as { offset: number; sequence: number } | undefined;
+      if (
+        replay.retainedSourceBytes !== 0 ||
+        rebuiltCursor?.offset !== cursor.offset ||
+        observations.length !== cursor.sequence ||
+        rebuilt?.activation_digest !== proof.activation_digest ||
+        rebuilt?.sequence !== proof.sequence ||
+        rebuilt?.digest !== proof.digest
+      )
+        return undefined;
+      return toolObservationHistorySchema.parse({
+        stream,
+        activatedAt: { offset: proof.activation_offset, sequence: 0 },
+        through,
+        observations: observations.slice(0, through),
+      });
+    } catch {
+      return undefined;
+    } finally {
+      replay?.close();
+      sourceDb?.close();
+    }
   }
 
   /** Recover streams in their durable activation order, one checkpoint at a time. */
@@ -88,16 +189,22 @@ export class SessionCompletionStore {
     }
   }
 
-  scan(path: string, deliver: (fact: ToolObservation) => void): void {
+  scan(path: string, deliver: (fact: ToolObservation) => void, endOffset?: number): void {
     this.activate(path);
     this.drain(path, deliver);
     const stream = basename(path);
     const cursor = this.db
-      .prepare("SELECT offset, inode FROM cursors WHERE stream = ?")
+      .prepare("SELECT offset, inode, sequence FROM cursors WHERE stream = ?")
       .get(stream) as {
       offset: number;
       inode: number;
+      sequence: number;
     };
+    let history = this.history(stream);
+    if (history && history.sequence !== cursor.sequence) {
+      this.db.prepare("DELETE FROM completion_history WHERE stream = ?").run(stream);
+      history = undefined;
+    }
     if (existsSync(path)) {
       const source = statSync(path);
       if ((cursor.inode !== 0 && cursor.inode !== source.ino) || source.size < cursor.offset) {
@@ -110,7 +217,9 @@ export class SessionCompletionStore {
             .prepare("UPDATE cursors SET offset = ?, inode = ? WHERE stream = ?")
             .run(cursor.offset, source.ino, stream);
           this.db.prepare("DELETE FROM pairs WHERE stream = ?").run(stream);
+          this.db.prepare("DELETE FROM completion_history WHERE stream = ?").run(stream);
         })();
+        history = undefined;
         this.tail = undefined;
       } else if (cursor.inode === 0) {
         this.db.prepare("UPDATE cursors SET inode = ? WHERE stream = ?").run(source.ino, stream);
@@ -121,12 +230,36 @@ export class SessionCompletionStore {
     const work = readSessionDelta(
       path,
       cursor.offset,
-      (entry, end) => {
+      (entry, end, start) => {
         this.db.transaction(() => {
           const current = this.db
             .prepare("SELECT offset, sequence FROM cursors WHERE stream = ?")
             .get(stream) as { offset: number; sequence: number };
           if (end <= current.offset) return;
+          if (history?.activation_digest === null) {
+            if (
+              history.activation_offset !== 0 ||
+              start !== 0 ||
+              entry.type !== "session" ||
+              typeof entry.id !== "string" ||
+              entry.id.length === 0
+            ) {
+              this.db.prepare("DELETE FROM completion_history WHERE stream = ?").run(stream);
+              history = undefined;
+            } else {
+              const activation = activationDigest(entry);
+              history = {
+                ...history,
+                activation_digest: activation,
+                digest: historySeed(stream, 0, activation),
+              };
+              this.db
+                .prepare(
+                  "UPDATE completion_history SET activation_digest = ?, digest = ? WHERE stream = ?",
+                )
+                .run(activation, history.digest, stream);
+            }
+          }
           let sequence = current.sequence;
           const source = `${stream}:${typeof entry.id === "string" ? entry.id : typeof entry.uuid === "string" ? entry.uuid : end}`;
           const timestamp = entry.timestamp;
@@ -149,6 +282,21 @@ export class SessionCompletionStore {
             this.db
               .prepare("INSERT INTO outbox VALUES (?, ?, ?)")
               .run(stream, sequence, JSON.stringify(observation));
+            if (history) {
+              if (history.sequence + 1 !== sequence) {
+                this.db.prepare("DELETE FROM completion_history WHERE stream = ?").run(stream);
+                history = undefined;
+              } else {
+                history = {
+                  ...history,
+                  sequence,
+                  digest: historyNext(history.digest, observation),
+                };
+                this.db
+                  .prepare("UPDATE completion_history SET sequence = ?, digest = ? WHERE stream = ?")
+                  .run(history.sequence, history.digest, stream);
+              }
+            }
           };
           this.readEntry(stream, entry, emit);
           this.db
@@ -158,9 +306,18 @@ export class SessionCompletionStore {
         this.drain(path, deliver);
       },
       this.tail.state,
+      endOffset,
     );
     this.work.lines += work.lines;
     this.work.sourceBytes += work.bytes;
+  }
+
+  private history(stream: string): HistoryCheckpoint | undefined {
+    return this.db
+      .prepare(
+        "SELECT activation_offset, activation_digest, sequence, digest FROM completion_history WHERE stream = ?",
+      )
+      .get(stream) as HistoryCheckpoint | undefined;
   }
 
   private readEntry(
@@ -248,6 +405,26 @@ export class SessionCompletionStore {
   close(): void {
     this.db.close();
   }
+}
+
+function activationDigest(entry: Record<string, unknown>): string {
+  return createHash("sha256")
+    .update(JSON.stringify([entry.type, entry.id, entry.version]))
+    .digest("hex");
+}
+
+function historySeed(stream: string, activationOffset: number, activation: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify([stream, activationOffset, activation]))
+    .digest("hex");
+}
+
+function historyNext(previous: string, observation: ToolObservation): string {
+  return createHash("sha256")
+    .update(previous)
+    .update("\n")
+    .update(JSON.stringify(observation))
+    .digest("hex");
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

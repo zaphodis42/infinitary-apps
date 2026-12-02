@@ -941,20 +941,24 @@ export type SessionDeltaTail = { offset: number; pieces: Buffer[] };
 export function readSessionDelta(
   path: string,
   offset: number,
-  visit: (entry: JsonRecord, end: number) => void,
+  visit: (entry: JsonRecord, end: number, start: number) => void,
   tail?: SessionDeltaTail,
+  endOffset?: number,
 ): { lines: number; bytes: number } {
   if (!existsSync(path)) return { lines: 0, bytes: 0 };
   const size = statSync(path).size;
-  if (size < offset) throw new Error("The observed conversation no longer extends its checkpoint");
+  const limit = endOffset ?? size;
+  if (size < offset || limit < offset || limit > size)
+    throw new Error("The observed conversation no longer extends its checkpoint");
   const fd = openSync(path, "r");
   const startOffset = tail?.offset ?? offset;
   let position = startOffset;
   let lines = 0;
   const pieces: Buffer[] = tail?.pieces ?? [];
   try {
-    while (position < size) {
-      const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, size - position));
+    while (position < limit) {
+      let lineStart = position - pieces.reduce((length, piece) => length + piece.length, 0);
+      const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, limit - position));
       const count = readSync(fd, buffer, 0, buffer.length, position);
       if (count === 0) break;
       let start = 0;
@@ -966,9 +970,10 @@ export function readSessionDelta(
         const entry: unknown = text.trim() ? JSON.parse(text) : {};
         if (!entry || typeof entry !== "object" || Array.isArray(entry))
           throw new Error("The observed conversation contains an invalid source line");
-        visit(entry as JsonRecord, position + index + 1);
+        visit(entry as JsonRecord, position + index + 1, lineStart);
         lines += 1;
         start = index + 1;
+        lineStart = position + start;
       }
       if (start < count) pieces.push(buffer.subarray(start, count));
       position += count;
