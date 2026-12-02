@@ -287,9 +287,7 @@ describe("the home's connection", () => {
       expect(await ios.invoke("inf:app:healthcheck", [])).toMatchObject({
         capabilities: ["connection"],
       });
-      await expect(ios.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
-        "malformed request",
-      );
+      await expect(ios.invoke("inf:cards:close", ["card-1"])).rejects.toThrow("malformed request");
     }
 
     const outside = await connectClient(grant, {
