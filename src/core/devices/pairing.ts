@@ -802,8 +802,9 @@ export class DevicePairing implements PairedDevices {
       automaticStartup?: import("@shared/devices").AutomaticStartup;
     },
     entry = this.entries.find((candidate) => candidate.id === deviceId),
+    newlyClaimed = false,
   ): boolean {
-    return this.systems.note(deviceId, said, entry, Boolean(this.unreadable));
+    return this.systems.note(deviceId, said, entry, Boolean(this.unreadable), newlyClaimed);
   }
 
   /** When the device was last in reach, if this Mac ever saw it. */
@@ -1161,7 +1162,7 @@ export class DevicePairing implements PairedDevices {
     this.noteReached(entry.id, reached);
     this.keepSshRecord(entry.id, link);
     // What it said it runs is kept now, so a phone is known to be one before its first hello.
-    if (system && system !== "android") this.keepSystem(entry.id, { system }, entry);
+    if (system && system !== "android") this.keepSystem(entry.id, { system }, entry, true);
     this.changed();
     const view = this.viewOf(entry);
     try {

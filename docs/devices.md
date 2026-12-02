@@ -21,8 +21,9 @@ The connection that carries a paired device's requests and pushes is `docs/conne
     A Mac still runs nothing until a project is set to run on it (`docs/helper.md`, "Runs on").
 - **What a device is** - the system it runs (`macos`, `linux`, `windows`, `ios`, or `android` for a phone) and its chip (`arm64` or `x64`, `deviceSystemSchema` and `deviceChipSchema`) - is the device's own word, said in every hello (`docs/connection.md`, "The handshake and the numbering") from the device's platform profile.
   The home keeps it beside the device's kind, never as a kind of its own, and Settings -> Devices and current readers see it on the device as `system` and `chip`: a phone is a `view` whose system is `ios` or `android`.
-  Android's system record is kept separately from `systems.json`, whose closed system enum older apps must still be able to read.
-  A separate `android-pairings.json` record binds Android authority to the paired key, so missing system metadata cannot turn that pairing into a desktop or an iOS push target.
+  Android display metadata is kept separately from `systems.json`, whose closed system enum older apps must still be able to read.
+  `android-pairings.json` binds Android authority to the paired key, and `android-pairing-authority.json` keeps an independent copy; both must save before a new pairing is published, and either preserves the restriction when the other or optional display metadata is unavailable.
+  Both identity records travel with a moved home and its standby copy, while older readers continue to ignore these separate files.
   A saved Android pairing remains authoritative on reconnect: a later hello cannot create or reclassify it.
   Older views receive mixed device lists, mutation replies, live pushes and replay without `system: android` unless they list `android-system`.
   A device whose system was not saved before the home began keeping it has neither; other saved systems update on hello, while Android keeps its paired identity.

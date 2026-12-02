@@ -40,8 +40,10 @@ import { z } from "zod";
 import { type DeviceKey, type DialOptions, homeSocketUrl, pinnedAny } from "../devices/dial";
 import { peerPin, writePrivate } from "../devices/identity";
 import {
+  ANDROID_PAIRING_AUTHORITY_FILE,
   ANDROID_PAIRINGS_FILE,
   ANDROID_SYSTEMS_FILE,
+  androidPairingAuthorityFileSchema,
   androidPairingsFileSchema,
   androidSystemsFileSchema,
 } from "../devices/pairingRecords";
@@ -512,10 +514,13 @@ export class StandbyPeers {
       );
       const androidSystemsPath = this.recordFile(`devices/${ANDROID_SYSTEMS_FILE}`);
       const androidPairingsPath = this.recordFile(`devices/${ANDROID_PAIRINGS_FILE}`);
+      const androidAuthorityPath = this.recordFile(`devices/${ANDROID_PAIRING_AUTHORITY_FILE}`);
       let androidSystemsUnreadable = false;
       let androidPairingsUnreadable = false;
+      let androidAuthorityUnreadable = false;
       let androidSystemIds = new Set<string>();
       let androidPairingIds = new Set<string>();
+      let androidAuthorityIds = new Set<string>();
       try {
         androidSystemIds = new Set(
           Object.keys(
@@ -542,13 +547,27 @@ export class StandbyPeers {
       } catch {
         androidPairingsUnreadable = true;
       }
-      if (androidPairingsUnreadable && androidSystemsUnreadable) return false;
+      try {
+        androidAuthorityIds = new Set(
+          Object.keys(
+            androidPairingAuthorityFileSchema.parse(
+              existsSync(androidAuthorityPath)
+                ? JSON.parse(readFileSync(androidAuthorityPath, "utf8"))
+                : { version: 1, devices: {} },
+            ).devices,
+          ),
+        );
+      } catch {
+        androidAuthorityUnreadable = true;
+      }
+      if (androidPairingsUnreadable && androidAuthorityUnreadable) return false;
       return listed.devices.some(
         (device) =>
           device.keyPin === pin &&
           systems.devices[device.id]?.system === "ios" &&
           !androidSystemIds.has(device.id) &&
-          !androidPairingIds.has(device.id),
+          !androidPairingIds.has(device.id) &&
+          !androidAuthorityIds.has(device.id),
       );
     } catch {
       return false;

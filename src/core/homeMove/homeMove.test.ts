@@ -24,7 +24,11 @@ import { DeviceOutOfReachError } from "../connection/connection";
 import type { CoreServices } from "../coreServices";
 import { readHomeNumber } from "../devices/homeNumber";
 import { DevicePairing } from "../devices/pairing";
-import { ANDROID_SYSTEMS_FILE, SYSTEMS_FILE } from "../devices/pairingRecords";
+import {
+  ANDROID_PAIRING_AUTHORITY_FILE,
+  ANDROID_SYSTEMS_FILE,
+  SYSTEMS_FILE,
+} from "../devices/pairingRecords";
 import type { CoreEventSink } from "../events";
 import { openDatabase } from "../storage/db";
 import { TaskService } from "../tasks/taskService";
@@ -110,6 +114,17 @@ describe("moving the first mate to a computer that runs work", () => {
 
     expect((await outgoing.start("mini")).ok).toBe(true);
     expect(await finished(progress)).toMatchObject({ stage: "moved" });
+    const copiedDevices = JSON.parse(
+      readFileSync(join(to.homeData, "devices", "devices.json"), "utf8"),
+    );
+    const androidDevice = copiedDevices.devices.find(
+      (device: { id: string }) => device.id === "android-phone",
+    );
+    if (!androidDevice) throw new Error("The moved Android pairing must remain listed.");
+    expect(
+      JSON.parse(readFileSync(join(to.homeData, "devices", ANDROID_PAIRING_AUTHORITY_FILE), "utf8"))
+        .devices["android-phone"],
+    ).toEqual({ keyPin: androidDevice.keyPin });
     rmSync(join(to.homeData, "devices", ANDROID_SYSTEMS_FILE));
 
     const arrived = new DevicePairing({

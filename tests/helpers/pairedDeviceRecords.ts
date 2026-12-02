@@ -35,11 +35,13 @@ export function seedMixedPairedDevices(devicesDir: string): void {
     join(devicesDir, "android-systems.json"),
     `${JSON.stringify({ version: 1, devices: { "android-phone": { system: "android" } } })}\n`,
   );
+  const androidIdentity = { "android-phone": { keyPin: identities["android-phone"].pin } };
   writeFileSync(
     join(devicesDir, "android-pairings.json"),
-    `${JSON.stringify({
-      version: 1,
-      devices: { "android-phone": { keyPin: identities["android-phone"].pin } },
-    })}\n`,
+    `${JSON.stringify({ version: 1, devices: androidIdentity })}\n`,
+  );
+  writeFileSync(
+    join(devicesDir, "android-pairing-authority.json"),
+    `${JSON.stringify({ version: 1, devices: androidIdentity })}\n`,
   );
 }

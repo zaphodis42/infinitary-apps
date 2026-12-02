@@ -140,12 +140,18 @@ export const reachedFileSchema = z.strictObject({
  */
 export const SYSTEMS_FILE = "systems.json";
 export const ANDROID_SYSTEMS_FILE = "android-systems.json";
-/** Pairing identity is separate so older strict device-list readers keep their schema. */
+/** Android identity stays outside the strict legacy device-list and systems schemas. */
 export const ANDROID_PAIRINGS_FILE = "android-pairings.json";
+/** Independent authority copy; Android display metadata can be absent or unreadable. */
+export const ANDROID_PAIRING_AUTHORITY_FILE = "android-pairing-authority.json";
 export const androidPairingIdentitySchema = z.strictObject({
   keyPin: z.string().regex(KEY_TEXT_PATTERN),
 });
 export const androidPairingsFileSchema = z.strictObject({
+  version: z.literal(1),
+  devices: z.record(z.string(), androidPairingIdentitySchema),
+});
+export const androidPairingAuthorityFileSchema = z.strictObject({
   version: z.literal(1),
   devices: z.record(z.string(), androidPairingIdentitySchema),
 });

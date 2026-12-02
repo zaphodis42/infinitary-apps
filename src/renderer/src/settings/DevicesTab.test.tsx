@@ -205,6 +205,31 @@ describe("Settings -> Devices", () => {
     expect(acts(html)).toContain("remove");
   });
 
+  // Intent: INA-36's Settings finding requires the Android row to match iOS and desktop identities.
+  it("shows Android as a phone beside unchanged iOS and desktop rows", () => {
+    const android: DeviceView = { ...AIR, id: "android-row", name: "Pixel", system: "android" };
+    const ios: DeviceView = { ...AIR, id: "ios-row", name: "iPhone", system: "ios" };
+    const desktop: DeviceView = { ...AIR, id: "desktop-row", name: "Mac mini", system: "macos" };
+    const html = render({ devices: [android, ios, desktop] });
+    const rowFor = (id: string) => {
+      const start = html.indexOf(`data-device-row="${id}"`);
+      const next = html.indexOf('class="fm-devices-row fm-devices-entry"', start + 1);
+      return html.slice(start, next < 0 ? undefined : next);
+    };
+    const topologyNode = (id: string) => {
+      const start = html.indexOf(`data-device-select="${id}"`);
+      const end = html.indexOf("</button>", start);
+      return html.slice(start, end);
+    };
+
+    expect(words(rowFor(android.id))).toContain("a phone");
+    expect(topologyNode(android.id)).toContain('data-device-glyph="handset"');
+    expect(words(rowFor(ios.id))).toContain("a phone");
+    expect(topologyNode(ios.id)).toContain('data-device-glyph="handset"');
+    expect(words(rowFor(desktop.id))).toContain("a computer");
+    expect(topologyNode(desktop.id)).toContain('data-device-glyph="computer"');
+  });
+
   it("says beside the way to add one that running as another user can read your home folder's files", () => {
     // macOS opens every home folder to every user on the Mac (FI3-862).
     expect(render()).toContain(

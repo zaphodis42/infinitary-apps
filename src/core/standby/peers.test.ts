@@ -33,6 +33,7 @@ import { HomeKeyMismatchError, homeSocketUrl, pinnedSocket } from "../devices/di
 import { createKeyIdentity, type KeyIdentity } from "../devices/identity";
 import { DevicePairing } from "../devices/pairing";
 import {
+  ANDROID_PAIRING_AUTHORITY_FILE,
   ANDROID_PAIRINGS_FILE,
   ANDROID_SYSTEMS_FILE,
   SYSTEMS_FILE,
@@ -621,7 +622,7 @@ describe("copies that reach each other", () => {
   });
 
   // A saved Android key must not inherit phone authority from stale iOS metadata.
-  it("refuses an actual Android pairing despite stale iOS metadata, before and after system metadata disappears", async () => {
+  it("refuses an Android pairing with stale iOS metadata and no display record when either identity survives", async () => {
     const mini = await computer("Mac mini", 1, async () => undefined);
     const sourceDir = scratchDir("infinitary-standby-phone-pairing-");
     const pairing = new DevicePairing({
@@ -652,6 +653,7 @@ describe("copies that reach each other", () => {
     );
     if (!androidPair.ok || !iosPair.ok) throw new Error("Both phone pairings must be saved first.");
     pairing.dispose();
+    rmSync(join(sourceDir, ANDROID_SYSTEMS_FILE), { force: true });
 
     const files = record([{ computer: mini }]);
     const listed = JSON.parse(files["devices/devices.json"] ?? "{}");
@@ -661,17 +663,17 @@ describe("copies that reach each other", () => {
     systems.devices[androidPair.grant.deviceId] = systems.devices[iosPair.grant.deviceId];
     files["devices/devices.json"] = `${JSON.stringify(listed)}\n`;
     files[`devices/${SYSTEMS_FILE}`] = `${JSON.stringify(systems)}\n`;
-    files[`devices/${ANDROID_SYSTEMS_FILE}`] = readFileSync(
-      join(sourceDir, ANDROID_SYSTEMS_FILE),
-      "utf8",
-    );
     files[`devices/${ANDROID_PAIRINGS_FILE}`] = readFileSync(
       join(sourceDir, ANDROID_PAIRINGS_FILE),
       "utf8",
     );
-    const androidSystemsText = files[`devices/${ANDROID_SYSTEMS_FILE}`];
+    files[`devices/${ANDROID_PAIRING_AUTHORITY_FILE}`] = readFileSync(
+      join(sourceDir, ANDROID_PAIRING_AUTHORITY_FILE),
+      "utf8",
+    );
     const androidPairingsText = files[`devices/${ANDROID_PAIRINGS_FILE}`];
-    if (!androidSystemsText || !androidPairingsText)
+    const androidAuthorityText = files[`devices/${ANDROID_PAIRING_AUTHORITY_FILE}`];
+    if (!androidPairingsText || !androidAuthorityText)
       throw new Error("Both Android identity records must be included in the copy.");
     await fullCopy(mini, files);
 
@@ -692,22 +694,25 @@ describe("copies that reach each other", () => {
     };
 
     const copiedDevices = join(mini.workDir, STANDBY_DIR, STANDBY_COPY, "devices");
-    const androidSystemsPath = join(copiedDevices, ANDROID_SYSTEMS_FILE);
     const androidPairingsPath = join(copiedDevices, ANDROID_PAIRINGS_FILE);
+    const androidAuthorityPath = join(copiedDevices, ANDROID_PAIRING_AUTHORITY_FILE);
 
     expect(await dialPhone(android)).toBe(401);
     expect(await dialPhone(ios)).toBe(101);
-    rmSync(androidSystemsPath);
+    rmSync(androidPairingsPath);
     expect(await dialPhone(android)).toBe(401);
     expect(await dialPhone(ios)).toBe(101);
 
-    writeFileSync(androidSystemsPath, androidSystemsText);
     writeFileSync(androidPairingsPath, "{ unreadable");
     expect(await dialPhone(android)).toBe(401);
     expect(await dialPhone(ios)).toBe(101);
 
-    writeFileSync(androidSystemsPath, "{ unreadable");
     writeFileSync(androidPairingsPath, androidPairingsText);
+    rmSync(androidAuthorityPath);
+    expect(await dialPhone(android)).toBe(401);
+    expect(await dialPhone(ios)).toBe(101);
+
+    writeFileSync(androidAuthorityPath, "{ unreadable");
     expect(await dialPhone(android)).toBe(401);
     expect(await dialPhone(ios)).toBe(101);
 
