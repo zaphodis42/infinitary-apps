@@ -1096,7 +1096,8 @@ export class DevicePairing implements PairedDevices {
     const { system } = request.data;
     if (isPhone({ system }) && link.kind === "work") return refuse("kind");
     if (this.unreadable) return refuse("unknown");
-    if (!this.systems.androidStoreReadable())
+    const androidStoreReadable = this.systems.androidStoreReadable();
+    if (!androidStoreReadable && system === "android")
       throw new Error("The Android system records cannot be read.");
     const { user } = request.data;
     // A device that may run work says which macOS user it runs as.
@@ -1109,6 +1110,7 @@ export class DevicePairing implements PairedDevices {
         ? link.locality === "this-mac"
         : this.dialsFromThisMac(on.socket.remoteAddress);
     const kind = joinedKind(link.kind, onThisMac, request.data.window === true, system);
+    if (!androidStoreReadable && kind === "view" && !system) return refuse("unknown");
     // Work run as the home's own user on this Mac could read and change
     // everything the captain can: it must run as another user here.
     // On Windows the user says its identifier, and the home compares its own.
@@ -1118,8 +1120,16 @@ export class DevicePairing implements PairedDevices {
     if (!devicePin) return refuse("unproven");
     const listed = this.entries.find((entry) => entry.keyPin === devicePin);
     const reached = reachedOn(on.socket);
-    if (request.data.again)
+    if (request.data.again) {
+      if (
+        !androidStoreReadable &&
+        listed &&
+        !deviceRunsWork(listed.kind) &&
+        !this.systems.get(listed.id)?.system
+      )
+        return refuse("unknown");
       return this.foundAgain(link, listed, devicePin, request.data.found, reached, system);
+    }
     // One entry per key, so Remove always cuts the key off.
     if (listed) return refuse("paired");
     const entry: Entry = {
@@ -1275,11 +1285,13 @@ export class DevicePairing implements PairedDevices {
 
   /** The device whose key the request's TLS socket showed, or null. */
   admit(request: IncomingMessage): PairedDevice | null {
-    if (this.unreadable || !this.systems.androidStoreReadable()) return null;
+    if (this.unreadable) return null;
     const devicePin = peerPin(request.socket);
     if (!devicePin) return null;
     const entry = this.entries.find((candidate) => candidate.keyPin === devicePin);
     if (entry) {
+      const system = this.systems.get(entry.id)?.system;
+      if (!this.systems.androidStoreReadable() && entry.kind === "view" && !system) return null;
       this.noteReached(entry.id, reachedOn(request.socket));
       if (request.headers.upgrade?.toLowerCase() === "websocket") {
         const peer = request.socket.remoteAddress?.replace(/^::ffff:/, "");
@@ -1298,7 +1310,6 @@ export class DevicePairing implements PairedDevices {
           this.sshRecords.get(entry.id)?.connection !== "ssh" &&
             this.dialsFromThisMac(request.socket.remoteAddress),
         );
-      const system = this.systems.get(entry.id)?.system;
       return {
         id: entry.id,
         kind: entry.kind,

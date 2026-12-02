@@ -26,7 +26,7 @@ export class DeviceSystems {
   }
 
   get(deviceId: string): SystemRecord | undefined {
-    return this.systems.get(deviceId) ?? this.android.get(deviceId);
+    return this.android.get(deviceId) ?? this.systems.get(deviceId);
   }
 
   androidStoreReadable(): boolean {
