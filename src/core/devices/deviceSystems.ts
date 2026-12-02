@@ -29,6 +29,10 @@ export class DeviceSystems {
     return this.systems.get(deviceId) ?? this.android.get(deviceId);
   }
 
+  androidStoreReadable(): boolean {
+    return !this.androidUnreadable;
+  }
+
   remove(deviceId: string): void {
     if (this.systems.delete(deviceId) && !this.systemsUnreadable) this.saveSystems();
     if (this.android.delete(deviceId) && !this.androidUnreadable) this.saveAndroid();
@@ -47,6 +51,8 @@ export class DeviceSystems {
       (reported.system === undefined && this.android.has(deviceId));
     const records = isAndroid ? this.android : this.systems;
     const kept = records.get(deviceId);
+    const previousSystem = this.systems.get(deviceId);
+    const previousAndroid = this.android.get(deviceId);
     const next: SystemRecord = { ...kept, ...reported };
     if (
       kept?.system === next.system &&
@@ -57,17 +63,34 @@ export class DeviceSystems {
     const removedSystem = this.systems.delete(deviceId);
     const removedAndroid = this.android.delete(deviceId);
     records.set(deviceId, next);
-    try {
-      if (isAndroid) {
+    if (isAndroid) {
+      try {
         this.saveAndroid();
-        if (removedSystem) this.saveSystems();
-      } else {
+      } catch (error) {
+        if (previousSystem) this.systems.set(deviceId, previousSystem);
+        else this.systems.delete(deviceId);
+        if (previousAndroid) this.android.set(deviceId, previousAndroid);
+        else this.android.delete(deviceId);
+        // i18n-exempt: a log line, never shown
+        this.onProblem(`could not keep what a device is: ${(error as Error).message}`);
+        return false;
+      }
+      if (removedSystem && !this.systemsUnreadable) {
+        try {
+          this.saveSystems();
+        } catch (error) {
+          // i18n-exempt: a log line, never shown
+          this.onProblem(`could not remove an old system record: ${(error as Error).message}`);
+        }
+      }
+    } else {
+      try {
         this.saveSystems();
         if (removedAndroid) this.saveAndroid();
+      } catch (error) {
+        // i18n-exempt: a log line, never shown
+        this.onProblem(`could not keep what a device is: ${(error as Error).message}`);
       }
-    } catch (error) {
-      // i18n-exempt: a log line, never shown
-      this.onProblem(`could not keep what a device is: ${(error as Error).message}`);
     }
     return true;
   }

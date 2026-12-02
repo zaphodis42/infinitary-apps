@@ -798,13 +798,9 @@ export class DevicePairing implements PairedDevices {
       chip?: DeviceChip;
       automaticStartup?: import("@shared/devices").AutomaticStartup;
     },
+    paired = this.entries.some((entry) => entry.id === deviceId),
   ): boolean {
-    return this.systems.note(
-      deviceId,
-      said,
-      this.entries.some((entry) => entry.id === deviceId),
-      Boolean(this.unreadable),
-    );
+    return this.systems.note(deviceId, said, paired, Boolean(this.unreadable));
   }
 
   /** When the device was last in reach, if this Mac ever saw it. */
@@ -1100,6 +1096,8 @@ export class DevicePairing implements PairedDevices {
     const { system } = request.data;
     if (isPhone({ system }) && link.kind === "work") return refuse("kind");
     if (this.unreadable) return refuse("unknown");
+    if (!this.systems.androidStoreReadable())
+      throw new Error("The Android system records cannot be read.");
     const { user } = request.data;
     // A device that may run work says which macOS user it runs as.
     if (deviceRunsWork(link.kind) && !isPhone({ system }) && !user) return refuse("malformed");
@@ -1133,18 +1131,29 @@ export class DevicePairing implements PairedDevices {
       onThisMac,
       keyPin: devicePin,
     };
+    if (system === "android" && !this.keepSystem(entry.id, { system }, true))
+      throw new Error("The Android system identity could not be saved.");
     link.spent = true;
     try {
       this.save([...this.entries, entry]);
     } catch (error) {
       link.spent = false;
+      if (system === "android") {
+        try {
+          this.systems.remove(entry.id);
+        } catch (cleanupError) {
+          this.onProblem(
+            `could not remove an unpaired Android identity: ${(cleanupError as Error).message}`,
+          );
+        }
+      }
       throw error;
     }
     link.deviceId = entry.id;
     this.noteReached(entry.id, reached);
     this.keepSshRecord(entry.id, link);
     // What it said it runs is kept now, so a phone is known to be one before its first hello.
-    if (system) this.keepSystem(entry.id, { system });
+    if (system && system !== "android") this.keepSystem(entry.id, { system });
     this.changed();
     const view = this.viewOf(entry);
     try {
@@ -1266,7 +1275,7 @@ export class DevicePairing implements PairedDevices {
 
   /** The device whose key the request's TLS socket showed, or null. */
   admit(request: IncomingMessage): PairedDevice | null {
-    if (this.unreadable) return null;
+    if (this.unreadable || !this.systems.androidStoreReadable()) return null;
     const devicePin = peerPin(request.socket);
     if (!devicePin) return null;
     const entry = this.entries.find((candidate) => candidate.keyPin === devicePin);

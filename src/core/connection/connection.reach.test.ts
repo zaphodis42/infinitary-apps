@@ -486,9 +486,15 @@ describe("the home's connection", () => {
   });
 
   // INA-7 A4: a host below Android's view floor must not forward an incompatible mutation.
-  it("keeps Android requests read-only on a host below the phone's view floor", async () => {
+  it("keeps a paired Android view read-only on a host below the phone's view floor", async () => {
     const at = await home({ protocolVersion: `${VIEW_FLOOR - 1}.0.0`, viewFloor: VIEW_FLOOR - 1 });
-    const grant = await at.join("view");
+    const { link } = at.pairing.invite({ kind: "view", at: at.at });
+    await at.connection.settled();
+    const grant = await claimLink(link, {
+      kind: "view",
+      name: "Android phone",
+      system: "android",
+    });
     const android = await connectClient(grant, {
       protocolVersion: PROTOCOL_VERSION,
       viewFloor: VIEW_FLOOR,
@@ -503,6 +509,39 @@ describe("the home's connection", () => {
       `only reads from a home on ${VIEW_FLOOR - 1}.0.0 until it is updated`,
     );
     expect(at.asked.map((ask) => ask.channel)).toEqual(["inf:app:healthcheck"]);
+  });
+
+  // INA-7 A4: only iOS keeps its floorless legacy view exception.
+  it("keeps a floorless Android view read-only while preserving the iOS exception", async () => {
+    const at = await home({ protocolVersion: PROTOCOL_VERSION, viewFloor: VIEW_FLOOR });
+    const { link: androidLink } = at.pairing.invite({ kind: "view", at: at.at });
+    await at.connection.settled();
+    const androidGrant = await claimLink(androidLink, {
+      kind: "view",
+      name: "Android phone",
+      system: "android",
+    });
+    const android = await connectClient(androidGrant, {
+      protocolVersion: `${VIEW_FLOOR}.0.0`,
+      system: { system: "android" },
+    });
+    const { link: iosLink } = at.pairing.invite({ kind: "view", at: at.at });
+    const iosGrant = await claimLink(iosLink, {
+      kind: "view",
+      name: "Legacy iPhone",
+      system: "ios",
+    });
+    const ios = await connectClient(iosGrant, {
+      protocolVersion: `${VIEW_FLOOR}.0.0`,
+      system: { system: "ios" },
+    });
+
+    expect([android.welcome.access, ios.welcome.access]).toEqual(["read", "full"]);
+    await expect(android.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
+      `only reads from a home on ${PROTOCOL_VERSION} until it is updated`,
+    );
+    await expect(ios.invoke("inf:cards:close", ["card-1"])).rejects.toThrow("malformed request");
+    expect(at.asked.map((ask) => ask.channel)).toEqual(["inf:cards:close"]);
   });
 
   // INA-7 A4: adding Android must not widen or narrow an existing iOS pairing's compatibility window.
