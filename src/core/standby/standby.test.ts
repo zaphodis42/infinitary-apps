@@ -659,11 +659,20 @@ describe("taking over from a copy", () => {
     await s.rescan();
     s.flush();
     await s.settled();
+    const sourceAndroidRecord = readFileSync(
+      join(at.userData, "devices", ANDROID_SYSTEMS_FILE),
+      "utf8",
+    );
+    const copyHasAndroidRecord = (copy: Computer) => {
+      const path = join(copyOf(copy), "devices", ANDROID_SYSTEMS_FILE);
+      return existsSync(path) && readFileSync(path, "utf8") === sourceAndroidRecord;
+    };
     await until(
       () =>
         state("one")?.state === "in-sync" &&
         state("two")?.state === "in-sync" &&
-        recordDigest(copyOf(one)) === recordDigest(at.userData),
+        copyHasAndroidRecord(one) &&
+        copyHasAndroidRecord(two),
       "incremental Android system record",
     );
     expect(one.asks.filter((ask) => ask === STANDBY_FULL_ORDER)).toHaveLength(1);
