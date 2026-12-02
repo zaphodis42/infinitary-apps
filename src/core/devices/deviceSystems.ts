@@ -82,7 +82,9 @@ export class DeviceSystems {
     } catch {
       this.systemsUnreadable = true;
       // i18n-exempt: a log line, never shown
-      this.onProblem("What each device is cannot be read; Devices names each one a computer.");
+      this.onProblem(
+        "The non-Android system records cannot be read; affected devices read as computers.",
+      );
     }
     try {
       const path = join(this.dir, ANDROID_SYSTEMS_FILE);

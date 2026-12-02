@@ -19,10 +19,15 @@ import {
 } from "@shared/standby";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  MIXED_PAIRED_DEVICES,
+  seedMixedPairedDevices,
+} from "../../../tests/helpers/pairedDeviceRecords";
 import { recordDigest } from "../../../tests/helpers/recordDigest";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { DeviceOutOfReachError } from "../connection/connection";
 import { createKeyIdentity } from "../devices/identity";
+import { DevicePairing } from "../devices/pairing";
 import { openDatabase } from "../storage/db";
 import { seedTask } from "../tasks/seedTask";
 import { TaskService } from "../tasks/taskService";
@@ -206,8 +211,9 @@ const copyOf = (there: Computer) => join(there.workDir, STANDBY_DIR, STANDBY_COP
 vi.setConfig({ testTimeout: 20_000 });
 
 describe("keeping a copy on other computers", () => {
-  it("two copies take a full copy, then each change in order, and every file compares equal after a quiet moment", async () => {
+  it("two copies keep mixed phone systems in a full copy, then each change in order", async () => {
     const at = home();
+    seedMixedPairedDevices(join(at.userData, "devices"));
     const one = computer("one");
     const two = computer("two");
     const { s, state } = stream(at, [one, two]);
@@ -220,6 +226,19 @@ describe("keeping a copy on other computers", () => {
     );
     expect(s.named()).toEqual(["one", "two"]);
     expect(recordDigest(copyOf(one))).toEqual(recordDigest(at.userData));
+    const copiedPairing = new DevicePairing({
+      dir: join(copyOf(one), "devices"),
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    try {
+      expect(copiedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual(
+        MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
+      );
+    } finally {
+      copiedPairing.dispose();
+    }
 
     for (let index = 0; index < 20; index++)
       seedTask(at.tasks, { id: `task-${index}`, title: `Task ${index}`, status: "queued" });

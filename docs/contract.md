@@ -253,9 +253,11 @@ The hello and the welcome carry the optional `spellings`, the channel-name spell
 A side that lists none reads only `fm` and is written Firstmate 3000's names, and the update, download and progress orders keep one name in every spelling (`FROZEN_CHANNELS`).
 The published file names channels in `inf:`, except those frozen orders, and a client written against it says it reads `inf`, as `scripts/contract-client.ts` does.
 
-The pair request (`POST /pair`, `docs/devices.md`, "Joining") takes an optional `system`, and a phone that says `ios` or `android` joins as a view whichever link it used.
-A phone always sends it, since a first join can read no version: the welcome comes after pairing and `/pair` exposes none.
-An older home refuses Android's system value; the iOS app reads a `malformed` answer to its pair request as a Mac that needs updating, and says so.
+The pair request (`POST /pair`, `docs/devices.md`, "Joining") takes an optional `system`.
+An iOS or Android phone can use a `mac` or `view` invitation and joins as a view; a work invitation refuses a phone.
+A phone always sends its `system` while pairing, since a first join can read no version: the welcome comes after pairing and `/pair` exposes none.
+A pre-A4 home returns `400 malformed` for an Android pair request before adding a row, and refuses an Android hello before sending a welcome.
+The iOS app reads a `malformed` answer to its pair request as a Mac that needs updating, and says so.
 
 A pairing link may carry optional `also` addresses, and a device its optional `reachedOn`.
 Where devices find this computer (`inf:devices:addresses`) may carry its optional network `name` and an optional `firewall`, a Linux home's firewall that may keep its devices out, or `windowsFirewall`, a Windows home's (`docs/devices.md`, "A home's firewall").

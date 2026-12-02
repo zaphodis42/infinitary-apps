@@ -259,8 +259,14 @@ describe("a phone's cards reach it sealed through the push relay", () => {
     const phone = await connectClient(grant, { system: { system: "ios" } });
     const androidGrant = await claimLink(
       (await core.dispatch("inf:devices:invite", [{ kind: "mac", at }])).link,
-      { ...AT_FIRST_LAUNCH, name: "Android phone" },
+      { ...AT_FIRST_LAUNCH, name: "Android phone", system: "android" },
     );
+    expect(
+      core.services.devices.list().find((device) => device.id === androidGrant.deviceId),
+    ).toMatchObject({
+      kind: "view",
+      system: "android",
+    });
     const android = await connectClient(androidGrant, { system: { system: "android" } });
     const pushes = registration();
 

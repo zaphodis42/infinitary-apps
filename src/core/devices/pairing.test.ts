@@ -1391,7 +1391,7 @@ describe("device pairing", () => {
     writeFileSync(join(dir, "systems.json"), "{ not json");
     const { pairing: again, problems } = pairingAt(dir, clock);
     expect(problems).toEqual([
-      "What each device is cannot be read; Devices names each one a computer.",
+      "The non-Android system records cannot be read; affected devices read as computers.",
     ]);
     again.noteSystem(joined.grant.deviceId, { system: "ios" });
     expect(again.list()[0]).not.toHaveProperty("system");

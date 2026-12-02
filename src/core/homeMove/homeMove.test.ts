@@ -16,6 +16,10 @@ import {
   sh,
   VERSION,
 } from "../../../tests/helpers/homeMoveHarness";
+import {
+  MIXED_PAIRED_DEVICES,
+  seedMixedPairedDevices,
+} from "../../../tests/helpers/pairedDeviceRecords";
 import { DeviceOutOfReachError } from "../connection/connection";
 import type { CoreServices } from "../coreServices";
 import { readHomeNumber } from "../devices/homeNumber";
@@ -90,6 +94,30 @@ describe("moving the first mate to a computer that runs work", () => {
     );
     expect(to.started).toEqual([to.homeData]);
     expect(existsSync(join(to.homeData, "work", HOME_ARRIVING_DIR))).toBe(true);
+  });
+
+  it("keeps the Android and iOS phone systems when a home moves before they reconnect", async () => {
+    const old = oldHome();
+    seedMixedPairedDevices(join(old.userData, "devices"));
+    const to = destination();
+    const { outgoing, progress } = move(old, to);
+
+    expect((await outgoing.start("mini")).ok).toBe(true);
+    expect(await finished(progress)).toMatchObject({ stage: "moved" });
+
+    const arrived = new DevicePairing({
+      dir: join(to.homeData, "devices"),
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    try {
+      expect(arrived.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual(
+        MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
+      );
+    } finally {
+      arrived.dispose();
+    }
   });
 
   it("carries no way back and no takeover: the new home lists the old one once, as the Mac it joins as", async () => {

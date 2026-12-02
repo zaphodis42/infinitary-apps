@@ -21,7 +21,8 @@ The connection that carries a paired device's requests and pushes is `docs/conne
     A Mac still runs nothing until a project is set to run on it (`docs/helper.md`, "Runs on").
 - **What a device is** - the system it runs (`macos`, `linux`, `windows`, `ios`, or `android` for a phone) and its chip (`arm64` or `x64`, `deviceSystemSchema` and `deviceChipSchema`) - is the device's own word, said in every hello (`docs/connection.md`, "The handshake and the numbering") from the device's platform profile.
   The home keeps it beside the device's kind, never as a kind of its own, and Settings -> Devices and current readers see it on the device as `system` and `chip`: a phone is a `view` whose system is `ios` or `android`.
-  Android's system record is kept separately from `systems.json`, whose closed system enum older apps must still be able to read; older views also receive device replies and pushes without `system: android` unless they list `android-system`.
+  Android's system record is kept separately from `systems.json`, whose closed system enum older apps must still be able to read.
+  Older views receive mixed device lists, mutation replies, live pushes and replay without `system: android` unless they list `android-system`.
   A device that has not said it since the home began keeping it has neither, and a device keeps what it said last until it says something new.
   The words a person reads name a device by it (`deviceNoun`, `src/shared/deviceNames.ts`): a phone is "a phone", and every computer - a Mac, a Linux computer, later a Windows one - is "a computer", as is a device that never said.
   The saved kinds keep their ids: `mac` names the kind that both controls and runs work, whatever system it runs.
@@ -88,8 +89,10 @@ A device never joins because a page or a document opened a link.
    A user's name may hold a space, as Windows' often do, but never at either end; the work mode adds `"found": { "git", "claudeCode" }`, what it has there (`docs/helper.md`, "Joining"); and Infinitary at its first launch adds `"window": true`.
    `name` is the device's own label, such as its computer name.
    The home pairs it as the link's kind, but for a link for a Mac used from this Mac itself (`joinedKind`): Infinitary at a second app's first launch joins as a `view`, and the work mode as another user here as `work`, refused as `same-user` when it runs as the home's own user.
-   A phone adds `"system": "ios"` or `"system": "android"` and no `user`: it joins as a `view` whichever link it used, a link for a Mac or an older home's `view`, so it is never a computer a project can run on and Settings -> Devices' "Runs on" never lists it.
-   An older home refuses Android's system value rather than misclassifying it; Android views negotiate with current protocol and view-floor rules, while iOS retains its established compatibility behavior.
+   A phone adds `"system": "ios"` or `"system": "android"` and no `user`.
+   Android can use a `mac` or `view` invitation on a home that recognizes it, joins as a `view`, and is refused a `work` invitation; it is never a computer a project can run on or a Settings -> Devices "Runs on" choice.
+   A pre-A4 home returns `400 malformed` to Android's pair request before adding a row, and refuses an Android hello without a welcome.
+   Android uses current protocol and view-floor rules; iOS keeps its established compatibility behavior.
    Infinitary at its first launch on a Windows PC adds `"system": "windows"` with its `user`, and joins a link for a Mac as a Mac does, a computer that controls and runs work (`systemRunsWork`, `src/shared/devices.ts`; INF-4260's plan, piece 10: "A PC joined as a window can also run work, with no new link").
    A PC that joined before Windows ran work, as a `view`, stays one; it joins again with a new link to run work.
    An older home refuses the identifier as `malformed`, and a home on a version from before a Windows PC ran work is sent the system too, so it lists the PC as a `view`.
@@ -1563,7 +1566,8 @@ Someone at that Mac allowing Infinitary there brings it into reach too, and once
 
 `devices/devices.json` holds `{ "version": 1, "devices": [{ "id", "kind", "name", "pairedAt", "user", "onThisMac", "keyPin" }] }`.
 Beside it, in files of their own so a list an older app reads is still the list it knows: `seen.json`, when each device was last in reach; `reached.json`, where each last reached this Mac (above, "Finding the home again"); `removing.json`, the computers to remove once they are back; `removed.json`, the key pins of computers removed while out of reach that have yet to hear it (below, "Remove"); `ssh.json`, how this Mac reaches each computer it added over Remote Login (above, "Kept with the device"); `package-update-addresses.json`, verified Ubuntu update addresses by worker; `systems.json`, what each non-Android device said it is in its hello (above, "The shape"); `android-systems.json`, Android system records; and `pushes.json`, where each paired iOS phone's cards are pushed (`docs/phone-push.md`).
-A `systems.json` that cannot be read is never written over, and until it can be every device reads as a computer.
+A `systems.json` that cannot be read is never written over; its saved system records are unavailable until it can be read, while Android records in `android-systems.json` remain independent.
+Home moves and standby copies carry both files, so an Android device stays recognizable before it reconnects.
 A `pushes.json` that cannot be read is never written over, and until it can be no phone's cards are pushed.
 `user` is the macOS user a computer that runs work said it runs as, and `onThisMac` whether the device joined from this Mac itself, as the home found it: from its link when the look over SSH found it (above, "Where a computer joins from"), else from its socket; a list saved before either existed reads as it was.
 For such a computer, what the files command needs to know (`docs/files.md`, "Another user on this Mac") comes from where its newest connection dials from, by the same look a join takes, never through this Mac's own SSH connection (`DevicePairing.onThisMac`).
