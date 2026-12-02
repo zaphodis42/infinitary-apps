@@ -267,13 +267,16 @@ describe("a phone's cards reach it sealed through the push relay", () => {
       kind: "view",
       system: "android",
     });
-    const android = await connectClient(androidGrant, { system: { system: "android" } });
+    const android = await connectClient(androidGrant, { system: { system: "ios" } });
     const pushes = registration();
 
     // Only an iOS phone can hand over this Apple-specific registration.
     await expect(android.invoke("inf:devices:push", [pushes])).rejects.toThrow(
       "Only a paired iOS device has its cards pushed.",
     );
+    expect(
+      core.services.devices.list().find((device) => device.id === androidGrant.deviceId),
+    ).toMatchObject({ kind: "view", system: "android" });
     // The existing iOS pairing still hands it: not this computer's window or a Mac.
     await expect(core.dispatch("inf:devices:push", [pushes])).rejects.toThrow(
       "handed only by that paired phone",

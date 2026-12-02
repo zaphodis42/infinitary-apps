@@ -28,6 +28,7 @@ import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { DeviceOutOfReachError } from "../connection/connection";
 import { createKeyIdentity } from "../devices/identity";
 import { DevicePairing } from "../devices/pairing";
+import { ANDROID_SYSTEMS_FILE } from "../devices/pairingRecords";
 import { openDatabase } from "../storage/db";
 import { seedTask } from "../tasks/seedTask";
 import { TaskService } from "../tasks/taskService";
@@ -625,9 +626,11 @@ describe("taking over from a copy", () => {
     after.close();
   });
 
-  // Intent: the plan's "home dies" journey, on the copy's side: the captain's ask, and nothing without it.
+  // Intent: INA-7 A4 keeps the Android pairing record through incremental standby sync and home takeover.
   it("a copy lays its record out as a move's files with the next home number once asked, and refuses while the home answers", async () => {
     const at = home();
+    seedMixedPairedDevices(join(at.userData, "devices"));
+    rmSync(join(at.userData, "devices", ANDROID_SYSTEMS_FILE));
     const one = computer("one");
     const two = computer("two");
     const { s, state } = stream(at, [one, two], {
@@ -642,6 +645,42 @@ describe("taking over from a copy", () => {
       () => state("one")?.state === "in-sync" && state("two")?.state === "in-sync",
       "in sync",
     );
+    const sourcePairing = new DevicePairing({
+      dir: join(at.userData, "devices"),
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    try {
+      sourcePairing.noteSystem("android-phone", { system: "android" });
+    } finally {
+      sourcePairing.dispose();
+    }
+    await s.rescan();
+    s.flush();
+    await s.settled();
+    await until(
+      () =>
+        state("one")?.state === "in-sync" &&
+        state("two")?.state === "in-sync" &&
+        recordDigest(copyOf(one)) === recordDigest(at.userData),
+      "incremental Android system record",
+    );
+    expect(one.asks.filter((ask) => ask === STANDBY_FULL_ORDER)).toHaveLength(1);
+    expect(one.asks).toContain(STANDBY_APPLY_ORDER);
+    const copiedPairing = new DevicePairing({
+      dir: join(copyOf(one), "devices"),
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    try {
+      expect(copiedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual(
+        MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
+      );
+    } finally {
+      copiedPairing.dispose();
+    }
     seedTask(at.tasks, { id: "last", title: "The last change before it died", status: "queued" });
     await s.settled();
     await until(() => existsSync(join(one.workDir, STANDBY_DIR, "home.json")), "told the home");
@@ -692,6 +731,19 @@ describe("taking over from a copy", () => {
     const manifest = JSON.parse(readFileSync(join(files, HOME_MOVE_MANIFEST), "utf8"));
     expect(manifest.projects).toEqual(facts(at).projects);
     expect(manifest.name).toBe("MacBook Pro");
+    const promotedPairing = new DevicePairing({
+      dir: join(files, "devices"),
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    try {
+      expect(promotedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual(
+        MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
+      );
+    } finally {
+      promotedPairing.dispose();
+    }
     // The copy itself stays as it was.
     expect(existsSync(join(copyOf(one), "devices", "take-over.json"))).toBe(false);
   });

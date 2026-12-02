@@ -734,8 +734,8 @@ export class DevicePairing implements PairedDevices {
   }
 
   /**
-   * What a device on the list said it is in its hello: kept when it says
-   * something new, and Devices hears of it.
+   * What a device on the list says in its hello; a saved Android identity
+   * cannot be reclassified by a reconnecting client.
    */
   noteSystem(
     deviceId: string,
@@ -1289,9 +1289,11 @@ export class DevicePairing implements PairedDevices {
           this.sshRecords.get(entry.id)?.connection !== "ssh" &&
             this.dialsFromThisMac(request.socket.remoteAddress),
         );
+      const system = this.systems.get(entry.id)?.system;
       return {
         id: entry.id,
         kind: entry.kind,
+        ...(system ? { system } : {}),
         ...(entry.onThisMac !== undefined ? { onThisMac: entry.onThisMac } : {}),
       };
     }

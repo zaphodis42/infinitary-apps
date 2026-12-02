@@ -22,8 +22,9 @@ The connection that carries a paired device's requests and pushes is `docs/conne
 - **What a device is** - the system it runs (`macos`, `linux`, `windows`, `ios`, or `android` for a phone) and its chip (`arm64` or `x64`, `deviceSystemSchema` and `deviceChipSchema`) - is the device's own word, said in every hello (`docs/connection.md`, "The handshake and the numbering") from the device's platform profile.
   The home keeps it beside the device's kind, never as a kind of its own, and Settings -> Devices and current readers see it on the device as `system` and `chip`: a phone is a `view` whose system is `ios` or `android`.
   Android's system record is kept separately from `systems.json`, whose closed system enum older apps must still be able to read.
+  A saved Android pairing remains authoritative on reconnect: a later hello cannot reclassify it or make it eligible for iOS-only push.
   Older views receive mixed device lists, mutation replies, live pushes and replay without `system: android` unless they list `android-system`.
-  A device that has not said it since the home began keeping it has neither, and a device keeps what it said last until it says something new.
+  A device whose system was not saved before the home began keeping it has neither; other saved systems update on hello, while Android keeps its paired identity.
   The words a person reads name a device by it (`deviceNoun`, `src/shared/deviceNames.ts`): a phone is "a phone", and every computer - a Mac, a Linux computer, later a Windows one - is "a computer", as is a device that never said.
   The saved kinds keep their ids: `mac` names the kind that both controls and runs work, whatever system it runs.
 - **`DevicePairing`** (`src/core/devices/pairing.ts`) is the one writer over `userData/devices/`.

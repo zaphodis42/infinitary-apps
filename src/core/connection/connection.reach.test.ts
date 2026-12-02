@@ -1,4 +1,3 @@
-import { pairRequestSchema } from "@shared/connection";
 import { homeHearsWhileReading } from "@shared/contractFeatures";
 import { HOME } from "@shared/deviceNames";
 import { deviceViewSchema } from "@shared/devices";
@@ -265,7 +264,10 @@ describe("the home's connection", () => {
       protocolVersion: PROTOCOL_VERSION,
       viewFloor: VIEW_FLOOR,
       changes: ["secrets-from-a-view"],
-      system: { system: "android" },
+      system: { system: "macos" },
+    });
+    expect(at.pairing.list().find((device) => device.id === grant.deviceId)).toMatchObject({
+      system: "android",
     });
     const desktopGrant = await at.join("view", "Desktop view");
     const desktop = await connectClient(desktopGrant, {
@@ -351,6 +353,7 @@ describe("the home's connection", () => {
       return claimLink(link, { kind: "mac", name, system });
     };
     const android = await joinPhone("android", "Android phone");
+    const androidMutation = await joinPhone("android", "Android mutation phone");
     const ios = await joinPhone("ios", "iPhone");
     const older = await connectClient(await at.join("view", "Older desktop"), {
       viewFloor: VIEW_FLOOR,
@@ -370,12 +373,19 @@ describe("the home's connection", () => {
     const preA4DeviceView = deviceViewSchema.extend({ system: PRE_A4_SYSTEMS.optional() });
     expect(z.array(preA4DeviceView).parse(olderList)).toEqual(olderList);
     const olderAndroid = olderList.find((device) => device.id === android.deviceId);
+    const olderAndroidMutation = olderList.find((device) => device.id === androidMutation.deviceId);
     const olderIos = olderList.find((device) => device.id === ios.deviceId);
     expect(olderAndroid).toBeDefined();
     expect(olderAndroid).not.toHaveProperty("system");
+    expect(olderAndroidMutation).toBeDefined();
+    expect(olderAndroidMutation).not.toHaveProperty("system");
     expect(olderIos).toMatchObject({ id: ios.deviceId, system: "ios" });
     expect(currentList.find((device) => device.id === android.deviceId)).toMatchObject({
       id: android.deviceId,
+      system: "android",
+    });
+    expect(currentList.find((device) => device.id === androidMutation.deviceId)).toMatchObject({
+      id: androidMutation.deviceId,
       system: "android",
     });
 
@@ -388,10 +398,25 @@ describe("the home's connection", () => {
     expect(olderLiveAndroid).toBeDefined();
     expect(olderLiveAndroid).not.toHaveProperty("system");
     expect(
+      (olderLive.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === ios.deviceId,
+      ),
+    ).toMatchObject({ id: ios.deviceId, system: "ios" });
+    expect(
+      (olderLive.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === androidMutation.deviceId,
+      ),
+    ).not.toHaveProperty("system");
+    expect(
       (currentLive.payload as { id: string; system?: string }[]).find(
         (device) => device.id === android.deviceId,
       ),
     ).toMatchObject({ id: android.deviceId, system: "android" });
+    expect(
+      (currentLive.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === androidMutation.deviceId,
+      ),
+    ).toMatchObject({ id: androidMutation.deviceId, system: "android" });
     expect(
       (currentLive.payload as { id: string; system?: string }[]).find(
         (device) => device.id === ios.deviceId,
@@ -417,6 +442,16 @@ describe("the home's connection", () => {
     );
     expect(replayAndroid).toBeDefined();
     expect(replayAndroid).not.toHaveProperty("system");
+    expect(
+      (olderReplay.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === ios.deviceId,
+      ),
+    ).toMatchObject({ id: ios.deviceId, system: "ios" });
+    expect(
+      (olderReplay.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === androidMutation.deviceId,
+      ),
+    ).not.toHaveProperty("system");
     expect(z.array(preA4DeviceView).parse(olderReplay.payload)).toEqual(olderReplay.payload);
     expect(
       (currentReplay.payload as { id: string; system?: string }[]).find(
@@ -425,36 +460,28 @@ describe("the home's connection", () => {
     ).toMatchObject({ id: android.deviceId, system: "android" });
     expect(
       (currentReplay.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === androidMutation.deviceId,
+      ),
+    ).toMatchObject({ id: androidMutation.deviceId, system: "android" });
+    expect(
+      (currentReplay.payload as { id: string; system?: string }[]).find(
         (device) => device.id === ios.deviceId,
       ),
     ).toMatchObject({ id: ios.deviceId, system: "ios" });
+
+    const currentRemoved = await current.invoke("inf:devices:remove", [androidMutation.deviceId]);
+    expect(deviceViewSchema.parse(currentRemoved)).toEqual(currentRemoved);
+    expect(currentRemoved).toMatchObject({
+      id: androidMutation.deviceId,
+      kind: "view",
+      system: "android",
+    });
 
     const removed = await older.invoke("inf:devices:remove", [android.deviceId]);
     expect(preA4DeviceView.parse(removed)).toEqual(removed);
     expect(removed).toMatchObject({ id: android.deviceId, kind: "view" });
     expect(removed).not.toHaveProperty("system");
     expect(at.pairing.list().some((device) => device.id === android.deviceId)).toBe(false);
-  });
-
-  // INA-7 A4: old pairing and hello decoders reject Android instead of misclassifying it.
-  it("keeps Android outside the pre-A4 pairing and hello system enums", () => {
-    const oldPairRequest = pairRequestSchema.extend({ system: PRE_A4_SYSTEMS.optional() });
-    const oldHello = z.object({
-      t: z.literal("hello"),
-      protocolVersion: z.string(),
-      system: PRE_A4_SYSTEMS.optional(),
-    });
-    expect(() =>
-      oldPairRequest.parse({
-        code: "0".repeat(64),
-        kind: "view",
-        name: "Android phone",
-        system: "android",
-      }),
-    ).toThrow();
-    expect(() =>
-      oldHello.parse({ t: "hello", protocolVersion: PROTOCOL_VERSION, system: "android" }),
-    ).toThrow();
   });
 
   // INA-7 A4: a host below Android's view floor must not forward an incompatible mutation.

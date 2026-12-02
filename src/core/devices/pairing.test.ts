@@ -1128,6 +1128,9 @@ describe("device pairing", () => {
     pairing.noteSystem(id, { system: "linux", chip: "x64" });
     pairing.noteSystem(ios.grant.deviceId, { system: "ios" });
     pairing.noteSystem(android.grant.deviceId, { system: "android" });
+    pairing.noteSystem(android.grant.deviceId, { system: "ios" });
+    const androidAfterMismatch = pairing.list().find(({ id }) => id === android.grant.deviceId);
+    expect(androidAfterMismatch?.system).toBe("android");
     pairing.noteSystem("not-on-the-list", { system: "macos" });
     expect(heard).toBe(1);
     expect(pairing.list().find((device) => device.id === id)).toMatchObject({

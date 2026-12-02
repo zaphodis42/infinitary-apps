@@ -36,12 +36,18 @@ export class DeviceSystems {
 
   note(deviceId: string, said: SystemRecord, paired: boolean, pairingUnreadable: boolean): boolean {
     if (pairingUnreadable || this.systemsUnreadable || !paired) return false;
-    if (said.system === "android" && this.androidUnreadable) return false;
+    // A reconnecting Android hello cannot turn its paired identity into an iOS push target.
+    const reported =
+      this.android.has(deviceId) && said.system !== "android"
+        ? { ...said, system: "android" as const }
+        : said;
+    if (reported.system === "android" && this.androidUnreadable) return false;
     const isAndroid =
-      said.system === "android" || (said.system === undefined && this.android.has(deviceId));
+      reported.system === "android" ||
+      (reported.system === undefined && this.android.has(deviceId));
     const records = isAndroid ? this.android : this.systems;
     const kept = records.get(deviceId);
-    const next: SystemRecord = { ...kept, ...said };
+    const next: SystemRecord = { ...kept, ...reported };
     if (
       kept?.system === next.system &&
       kept?.chip === next.chip &&

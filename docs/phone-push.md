@@ -33,6 +33,7 @@ The phone does this whenever notifications for Infinitary are off in its own Set
 It hands null on each welcome from its computer while they are off, as it hands its registration on each welcome while they are on, so a phone that opens away from its computer's network still stops it sending as soon as it next connects.
 
 The dispatcher answers it only for the paired phone that asks, named by its connection (`answerPhoneAsk`, `src/core/phoneAsks.ts`): the computer's own window, the local door and a paired Mac are refused.
+The connection uses the saved Android pairing identity rather than a reconnecting hello, so Android cannot become an iOS push registration by changing its hello.
 A computer without the change does not list `phone-push` in its welcome, so a phone asks nothing of it and says that computer needs an update.
 
 ## Where it is kept
