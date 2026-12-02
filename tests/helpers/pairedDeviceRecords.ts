@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createKeyIdentity } from "../../src/core/devices/identity";
 
 export const MIXED_PAIRED_DEVICES = [
   { id: "android-phone", system: "android" as const },
@@ -7,6 +8,10 @@ export const MIXED_PAIRED_DEVICES = [
 ] as const;
 
 export function seedMixedPairedDevices(devicesDir: string): void {
+  const identities = {
+    "android-phone": createKeyIdentity("Android phone"),
+    "ios-phone": createKeyIdentity("iPhone"),
+  };
   mkdirSync(devicesDir, { recursive: true });
   writeFileSync(
     join(devicesDir, "devices.json"),
@@ -18,7 +23,7 @@ export function seedMixedPairedDevices(devicesDir: string): void {
         name: id === "android-phone" ? "Android phone" : "iPhone",
         pairedAt: 1_700_000_000_000 + index,
         onThisMac: false,
-        keyPin: (index === 0 ? "A" : "B").repeat(43),
+        keyPin: identities[id].pin,
       })),
     })}\n`,
   );
@@ -29,5 +34,12 @@ export function seedMixedPairedDevices(devicesDir: string): void {
   writeFileSync(
     join(devicesDir, "android-systems.json"),
     `${JSON.stringify({ version: 1, devices: { "android-phone": { system: "android" } } })}\n`,
+  );
+  writeFileSync(
+    join(devicesDir, "android-pairings.json"),
+    `${JSON.stringify({
+      version: 1,
+      devices: { "android-phone": { keyPin: identities["android-phone"].pin } },
+    })}\n`,
   );
 }

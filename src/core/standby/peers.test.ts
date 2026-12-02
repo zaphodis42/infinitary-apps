@@ -1,5 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, X509Certificate } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import { join } from "node:path";
 import { CONNECTION_MAX_FRAME_BYTES } from "@shared/connection";
+import { parsePairingLink } from "@shared/devices";
 import {
   STANDBY_DROP_ORDER,
   STANDBY_FULL_ORDER,
@@ -26,9 +30,15 @@ import { claimedPort } from "../../../tests/helpers/claimedPort";
 import { deferred } from "../../../tests/helpers/deferred";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { HomeKeyMismatchError, homeSocketUrl, pinnedSocket } from "../devices/dial";
-import { createKeyIdentity } from "../devices/identity";
+import { createKeyIdentity, type KeyIdentity } from "../devices/identity";
+import { DevicePairing } from "../devices/pairing";
+import {
+  ANDROID_PAIRINGS_FILE,
+  ANDROID_SYSTEMS_FILE,
+  SYSTEMS_FILE,
+} from "../devices/pairingRecords";
 import { CopyAccess } from "./copyAccess";
-import { readStandbyState, StandbyKeeper } from "./keeper";
+import { readStandbyState, STANDBY_COPY, STANDBY_DIR, StandbyKeeper } from "./keeper";
 import { STANDBYS_FILE } from "./named";
 import { StandbyPeers, type StandbyPeersOptions } from "./peers";
 
@@ -153,6 +163,16 @@ function record(copies: { computer: Computer; listens?: string[] }[]): Record<st
       2,
     )}\n`,
   };
+}
+
+function shown(identity: KeyIdentity): IncomingMessage {
+  return {
+    headers: {},
+    socket: {
+      remoteAddress: "127.0.0.1",
+      getPeerX509Certificate: () => new X509Certificate(identity.cert),
+    },
+  } as unknown as IncomingMessage;
 }
 
 const STREAM = randomUUID();
@@ -598,5 +618,79 @@ describe("copies that reach each other", () => {
       { channel: STANDBY_PHONE_OFFER, args: [] },
       { channel: STANDBY_PHONE_TAKE_OVER, args: [{ id }] },
     ]);
+  });
+
+  // A saved Android key must not inherit phone authority from stale iOS metadata.
+  it("refuses an actual Android pairing despite stale iOS metadata, before and after system metadata disappears", async () => {
+    const mini = await computer("Mac mini", 1, async () => undefined);
+    const sourceDir = scratchDir("infinitary-standby-phone-pairing-");
+    const pairing = new DevicePairing({
+      dir: sourceDir,
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    const android = createKeyIdentity("Android phone");
+    const ios = createKeyIdentity("iPhone");
+    const androidPair = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "view" }).link).code,
+        kind: "view",
+        name: "Android phone",
+        system: "android",
+      },
+      shown(android),
+    );
+    const iosPair = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "view" }).link).code,
+        kind: "view",
+        name: "iPhone",
+        system: "ios",
+      },
+      shown(ios),
+    );
+    if (!androidPair.ok || !iosPair.ok) throw new Error("Both phone pairings must be saved first.");
+    pairing.dispose();
+
+    const files = record([{ computer: mini }]);
+    const listed = JSON.parse(files["devices/devices.json"] ?? "{}");
+    const paired = JSON.parse(readFileSync(join(sourceDir, "devices.json"), "utf8"));
+    listed.devices.push(...paired.devices);
+    const systems = JSON.parse(readFileSync(join(sourceDir, SYSTEMS_FILE), "utf8"));
+    systems.devices[androidPair.grant.deviceId] = systems.devices[iosPair.grant.deviceId];
+    files["devices/devices.json"] = `${JSON.stringify(listed)}\n`;
+    files[`devices/${SYSTEMS_FILE}`] = `${JSON.stringify(systems)}\n`;
+    files[`devices/${ANDROID_SYSTEMS_FILE}`] = readFileSync(
+      join(sourceDir, ANDROID_SYSTEMS_FILE),
+      "utf8",
+    );
+    files[`devices/${ANDROID_PAIRINGS_FILE}`] = readFileSync(
+      join(sourceDir, ANDROID_PAIRINGS_FILE),
+      "utf8",
+    );
+    await fullCopy(mini, files);
+
+    const address = mini.listens[0] ?? "";
+    const dialPhone = async (identity: KeyIdentity) => {
+      const socket = await pinnedSocket({ address }, mini.pin, identity, { relay: null });
+      const ws = new WebSocket(homeSocketUrl(address, STANDBY_PHONE_PATH), {
+        createConnection: () => socket,
+        perMessageDeflate: false,
+      });
+      const status = await new Promise<number>((resolve) => {
+        ws.once("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0));
+        ws.once("open", () => resolve(101));
+        ws.once("error", () => resolve(0));
+      });
+      ws.terminate();
+      return status;
+    };
+
+    expect(await dialPhone(android)).toBe(401);
+    expect(await dialPhone(ios)).toBe(101);
+    rmSync(join(mini.workDir, STANDBY_DIR, STANDBY_COPY, "devices", ANDROID_SYSTEMS_FILE));
+    expect(await dialPhone(android)).toBe(401);
+    expect(await dialPhone(ios)).toBe(101);
   });
 });

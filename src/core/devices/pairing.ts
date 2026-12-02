@@ -250,6 +250,7 @@ export class DevicePairing implements PairedDevices {
       (text) => this.onProblem(text),
     );
     this.load();
+    this.systems.rememberAndroidPairings(this.entries);
     this.loadSeen();
     this.loadHostTrust();
     this.loadPackageUpdateAddresses();
@@ -672,9 +673,9 @@ export class DevicePairing implements PairedDevices {
   setPush(deviceId: string, registration: PhonePushRegistration | null): PhonePushAnswer {
     this.refuseWhileUnreadable();
     this.phonePushRecords.refuseWhileUnreadable();
-    if (!this.entries.some((entry) => entry.id === deviceId))
-      throw new Error("No device with that id is on the list.");
-    if (!isIosPhone({ system: this.systems.get(deviceId)?.system }))
+    const entry = this.entries.find((candidate) => candidate.id === deviceId);
+    if (!entry) throw new Error("No device with that id is on the list.");
+    if (!isIosPhone({ system: this.systems.get(deviceId, entry.keyPin)?.system }))
       throw new Error("Only a paired iOS device has its cards pushed.");
     return this.phonePushRecords.set(deviceId, registration);
   }
@@ -745,7 +746,9 @@ export class DevicePairing implements PairedDevices {
       automaticStartup?: import("@shared/devices").AutomaticStartup;
     },
   ): void {
-    if (this.keepSystem(deviceId, said)) this.changed();
+    const entry = this.entries.find((candidate) => candidate.id === deviceId);
+    if (!entry) return;
+    if (this.keepSystem(deviceId, said, entry)) this.changed();
   }
 
   /** The version of Firstmate that did not start on a computer that runs work, if one did not. */
@@ -798,9 +801,9 @@ export class DevicePairing implements PairedDevices {
       chip?: DeviceChip;
       automaticStartup?: import("@shared/devices").AutomaticStartup;
     },
-    paired = this.entries.some((entry) => entry.id === deviceId),
+    entry = this.entries.find((candidate) => candidate.id === deviceId),
   ): boolean {
-    return this.systems.note(deviceId, said, paired, Boolean(this.unreadable));
+    return this.systems.note(deviceId, said, entry, Boolean(this.unreadable));
   }
 
   /** When the device was last in reach, if this Mac ever saw it. */
@@ -1110,7 +1113,7 @@ export class DevicePairing implements PairedDevices {
         ? link.locality === "this-mac"
         : this.dialsFromThisMac(on.socket.remoteAddress);
     const kind = joinedKind(link.kind, onThisMac, request.data.window === true, system);
-    if (!androidStoreReadable && kind === "view" && !system) return refuse("unknown");
+    if (kind === "view" && !this.systems.canClaimView(system)) return refuse("unknown");
     // Work run as the home's own user on this Mac could read and change
     // everything the captain can: it must run as another user here.
     // On Windows the user says its identifier, and the home compares its own.
@@ -1121,14 +1124,9 @@ export class DevicePairing implements PairedDevices {
     const listed = this.entries.find((entry) => entry.keyPin === devicePin);
     const reached = reachedOn(on.socket);
     if (request.data.again) {
-      if (
-        !androidStoreReadable &&
-        listed &&
-        !deviceRunsWork(listed.kind) &&
-        !this.systems.get(listed.id)?.system
-      )
+      if (listed?.kind === "view" && !this.systems.canAdmitView(listed.id, listed.keyPin))
         return refuse("unknown");
-      return this.foundAgain(link, listed, devicePin, request.data.found, reached, system);
+      return this.foundAgain(link, listed, devicePin, request.data.found, reached);
     }
     // One entry per key, so Remove always cuts the key off.
     if (listed) return refuse("paired");
@@ -1141,7 +1139,7 @@ export class DevicePairing implements PairedDevices {
       onThisMac,
       keyPin: devicePin,
     };
-    if (system === "android" && !this.keepSystem(entry.id, { system }, true))
+    if (system === "android" && !this.systems.saveAndroidPairing(entry.id, entry.keyPin))
       throw new Error("The Android system identity could not be saved.");
     link.spent = true;
     try {
@@ -1163,7 +1161,7 @@ export class DevicePairing implements PairedDevices {
     this.noteReached(entry.id, reached);
     this.keepSshRecord(entry.id, link);
     // What it said it runs is kept now, so a phone is known to be one before its first hello.
-    if (system && system !== "android") this.keepSystem(entry.id, { system });
+    if (system && system !== "android") this.keepSystem(entry.id, { system }, entry);
     this.changed();
     const view = this.viewOf(entry);
     try {
@@ -1190,7 +1188,6 @@ export class DevicePairing implements PairedDevices {
     devicePin: string,
     found: FoundTools | undefined,
     reached: string | undefined,
-    system: DeviceSystem | undefined,
   ): PairOutcome {
     if (!listed) {
       if (this.farewells.delete(devicePin)) {
@@ -1202,7 +1199,10 @@ export class DevicePairing implements PairedDevices {
     // A computer keeps its kind when it finds this Mac again: one that runs
     // work may use any link that adds one, and gains nothing by it.
     // A phone, a view, finds it again with the link for a Mac it joined by.
-    const phone = isPhone({ system }) && listed.kind === "view" && link.kind !== "work";
+    const phone =
+      isPhone({ system: this.systems.get(listed.id, listed.keyPin)?.system }) &&
+      listed.kind === "view" &&
+      link.kind !== "work";
     if (
       listed.kind !== link.kind &&
       !phone &&
@@ -1290,8 +1290,8 @@ export class DevicePairing implements PairedDevices {
     if (!devicePin) return null;
     const entry = this.entries.find((candidate) => candidate.keyPin === devicePin);
     if (entry) {
-      const system = this.systems.get(entry.id)?.system;
-      if (!this.systems.androidStoreReadable() && entry.kind === "view" && !system) return null;
+      const system = this.systems.get(entry.id, entry.keyPin)?.system;
+      if (entry.kind === "view" && !this.systems.canAdmitView(entry.id, entry.keyPin)) return null;
       this.noteReached(entry.id, reachedOn(request.socket));
       if (request.headers.upgrade?.toLowerCase() === "websocket") {
         const peer = request.socket.remoteAddress?.replace(/^::ffff:/, "");
@@ -1688,7 +1688,7 @@ export class DevicePairing implements PairedDevices {
     const { keyPin: _pin, ...view } = entry;
     const remoteLogin = this.sshRecords.get(entry.id)?.address;
     const packageUpdateAt = this.packageUpdateAddresses?.[entry.id];
-    const said = this.systems.get(entry.id);
+    const said = this.systems.get(entry.id, entry.keyPin);
     const reached = this.reachedAt.get(entry.id);
     let classified = this.reachedNetworks.get(entry);
     if (!classified || classified.address !== reached) {

@@ -446,9 +446,10 @@ An older build refuses the profile, because its migration history names a migrat
 
 ## What each device is
 
-The home keeps what each device said it is in its hello - its system and chip - in `devices/systems.json`, a file of its own beside the device list (`docs/devices.md`, "The saved list").
-The list itself keeps its shape, so an older build reads it as before and never reads the new file.
-A `systems.json` this build cannot read is left as it is, and every device reads as a computer until it can.
+The home keeps non-Android system and chip metadata in `devices/systems.json`, a file of its own beside the device list (`docs/devices.md`, "The saved list").
+It keeps Android system metadata in `devices/android-systems.json` and pairs Android authority to the device key in `devices/android-pairings.json`.
+The device list itself keeps its shape, so an older build reads it as before and never reads the new files.
+A `systems.json` this build cannot read is left as it is; non-Android devices read as computers, while saved Android pairings retain their view-only identity.
 The format revision therefore stays at 1.
 
 ## Where a phone's cards are pushed

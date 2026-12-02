@@ -621,6 +621,12 @@ describe("the home's connection", () => {
       }) as CoreDispatch,
     });
     const grant = await at.join();
+    // A phone's saved system belongs to its own paired identity, not the desktop being replayed.
+    const phoneGrant = await claimLink(at.link(), {
+      kind: "view",
+      name: "Test iPhone",
+      system: "ios",
+    });
     // A desktop on major 12 without the change still reads cards (it changes nothing below the
     // view floor); one on major 12 naming it, and every client on this major, read the update.
     const old = await connectClient(grant, { protocolVersion: "12.0.0", viewFloor: 11 });
@@ -630,7 +636,7 @@ describe("the home's connection", () => {
       changes: ["card-current-update-seen"],
     });
     const current = await connectClient(grant);
-    const phone = await connectClient(grant, { system: { system: "ios" } });
+    const phone = await connectClient(phoneGrant, { system: { system: "ios" } });
     const legacyDecoder = cardSchema.omit({ currentUpdateId: true, currentUpdateSeen: true });
     expect(old.welcome.access).toBe("read");
     const listed = await old.invoke("inf:cards:list", []);
@@ -708,9 +714,15 @@ describe("the home's connection", () => {
         }) as CoreDispatch,
       });
       const grant = await at.join();
+      // The iOS phone is a separate paired identity from each legacy desktop session.
+      const phoneGrant = await claimLink(at.link(), {
+        kind: "view",
+        name: "Test iPhone",
+        system: "ios",
+      });
       const old = await connectClient(grant, { protocolVersion: "14.0.0", changes: [] });
       const current = await connectClient(grant, peer);
-      const phone = await connectClient(grant, { system: { system: "ios" }, changes: [] });
+      const phone = await connectClient(phoneGrant, { system: { system: "ios" }, changes: [] });
       const legacyDecoder = cardSchema.omit({ ended: true });
       const listed = await old.invoke("inf:cards:list", []);
       expect(legacyDecoder.parse(listed[0])).toMatchObject({ id: card.id, noteDone: ENDED_CLOSE });

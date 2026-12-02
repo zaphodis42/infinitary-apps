@@ -24,6 +24,7 @@ import { DeviceOutOfReachError } from "../connection/connection";
 import type { CoreServices } from "../coreServices";
 import { readHomeNumber } from "../devices/homeNumber";
 import { DevicePairing } from "../devices/pairing";
+import { ANDROID_SYSTEMS_FILE } from "../devices/pairingRecords";
 import type { CoreEventSink } from "../events";
 import { openDatabase } from "../storage/db";
 import { TaskService } from "../tasks/taskService";
@@ -96,7 +97,7 @@ describe("moving the first mate to a computer that runs work", () => {
     expect(existsSync(join(to.homeData, "work", HOME_ARRIVING_DIR))).toBe(true);
   });
 
-  it("keeps the Android and iOS phone systems when a home moves before they reconnect", async () => {
+  it("keeps Android pairing identity and iOS system when a home moves before they reconnect", async () => {
     const old = oldHome();
     seedMixedPairedDevices(join(old.userData, "devices"));
     const to = destination();
@@ -104,6 +105,7 @@ describe("moving the first mate to a computer that runs work", () => {
 
     expect((await outgoing.start("mini")).ok).toBe(true);
     expect(await finished(progress)).toMatchObject({ stage: "moved" });
+    rmSync(join(to.homeData, "devices", ANDROID_SYSTEMS_FILE));
 
     const arrived = new DevicePairing({
       dir: join(to.homeData, "devices"),

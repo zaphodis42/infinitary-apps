@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  ANDROID_PAIRINGS_FILE,
   ANDROID_SYSTEMS_FILE,
+  type AndroidPairingIdentity,
+  androidPairingsFileSchema,
   androidSystemsFileSchema,
   SYSTEMS_FILE,
   type SystemRecord,
@@ -14,8 +17,10 @@ type WriteFile = (file: string, value: unknown) => void;
 export class DeviceSystems {
   private systems = new Map<string, SystemRecord>();
   private android = new Map<string, SystemRecord>();
+  private androidPairings = new Map<string, AndroidPairingIdentity>();
   private systemsUnreadable = false;
   private androidUnreadable = false;
+  private androidPairingsUnreadable = false;
 
   constructor(
     private readonly dir: string,
@@ -25,30 +30,93 @@ export class DeviceSystems {
     this.load();
   }
 
-  get(deviceId: string): SystemRecord | undefined {
-    return this.android.get(deviceId) ?? this.systems.get(deviceId);
+  get(deviceId: string, keyPin?: string): SystemRecord | undefined {
+    const identity = this.androidPairingIdentity(deviceId, keyPin);
+    if (identity === null) return undefined;
+    if (identity) return { ...this.android.get(deviceId), system: "android" };
+    return this.systems.get(deviceId);
   }
 
   androidStoreReadable(): boolean {
     return !this.androidUnreadable;
   }
 
+  androidPairingIdentity(deviceId: string, keyPin?: string): boolean | null {
+    const saved = this.androidPairings.get(deviceId);
+    if (saved) return keyPin === undefined || saved.keyPin === keyPin ? true : null;
+    if (this.android.get(deviceId)?.system === "android") return true;
+    return this.androidPairingsUnreadable ? null : false;
+  }
+
+  saveAndroidPairing(deviceId: string, keyPin: string): boolean {
+    if (this.androidPairingsUnreadable) return false;
+    const previous = this.androidPairings.get(deviceId);
+    if (previous) return previous.keyPin === keyPin;
+    this.androidPairings.set(deviceId, { keyPin });
+    try {
+      this.saveAndroidPairings();
+    } catch (error) {
+      this.androidPairings.delete(deviceId);
+      // i18n-exempt: a log line, never shown
+      this.onProblem(`could not keep an Android pairing identity: ${(error as Error).message}`);
+      return false;
+    }
+    if (this.note(deviceId, { system: "android" }, { kind: "view", keyPin }, false)) return true;
+    this.remove(deviceId);
+    return false;
+  }
+
+  canClaimView(system?: SystemRecord["system"]): boolean {
+    return !this.androidPairingsUnreadable && (!this.androidUnreadable || Boolean(system));
+  }
+
+  canAdmitView(deviceId: string, keyPin: string): boolean {
+    const identity = this.androidPairingIdentity(deviceId, keyPin);
+    if (this.androidPairingsUnreadable || identity === null) return false;
+    const system = this.get(deviceId, keyPin)?.system;
+    return !this.androidUnreadable || (identity === false && Boolean(system));
+  }
+
+  rememberAndroidPairings(entries: readonly { id: string; keyPin: string }[]): void {
+    if (this.androidPairingsUnreadable) return;
+    let changed = false;
+    for (const entry of entries) {
+      if (this.android.get(entry.id)?.system === "android" && !this.androidPairings.has(entry.id)) {
+        this.androidPairings.set(entry.id, { keyPin: entry.keyPin });
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    try {
+      this.saveAndroidPairings();
+    } catch (error) {
+      // i18n-exempt: a log line, never shown
+      this.onProblem(`could not keep Android pairing identities: ${(error as Error).message}`);
+    }
+  }
+
   remove(deviceId: string): void {
     if (this.systems.delete(deviceId) && !this.systemsUnreadable) this.saveSystems();
     if (this.android.delete(deviceId) && !this.androidUnreadable) this.saveAndroid();
+    if (this.androidPairings.delete(deviceId) && !this.androidPairingsUnreadable)
+      this.saveAndroidPairings();
   }
 
-  note(deviceId: string, said: SystemRecord, paired: boolean, pairingUnreadable: boolean): boolean {
-    if (pairingUnreadable || this.systemsUnreadable || !paired) return false;
-    // A reconnecting Android hello cannot turn its paired identity into an iOS push target.
+  note(
+    deviceId: string,
+    said: SystemRecord,
+    pairing: { kind: "mac" | "view" | "work"; keyPin: string } | undefined,
+    pairingUnreadable: boolean,
+  ): boolean {
+    if (pairingUnreadable || this.systemsUnreadable || !pairing) return false;
+    const identity = this.androidPairingIdentity(deviceId, pairing.keyPin);
+    if (pairing.kind === "view" && (this.androidPairingsUnreadable || identity === null))
+      return false;
+    const isAndroid = identity === true;
+    if (said.system === "android" && !isAndroid) return false;
     const reported =
-      this.android.has(deviceId) && said.system !== "android"
-        ? { ...said, system: "android" as const }
-        : said;
+      isAndroid && said.system !== "android" ? { ...said, system: "android" as const } : said;
     if (reported.system === "android" && this.androidUnreadable) return false;
-    const isAndroid =
-      reported.system === "android" ||
-      (reported.system === undefined && this.android.has(deviceId));
     const records = isAndroid ? this.android : this.systems;
     const kept = records.get(deviceId);
     const previousSystem = this.systems.get(deviceId);
@@ -116,6 +184,19 @@ export class DeviceSystems {
       );
     }
     try {
+      const path = join(this.dir, ANDROID_PAIRINGS_FILE);
+      if (existsSync(path))
+        this.androidPairings = new Map(
+          Object.entries(
+            androidPairingsFileSchema.parse(JSON.parse(readFileSync(path, "utf8"))).devices,
+          ),
+        );
+    } catch {
+      this.androidPairingsUnreadable = true;
+      // i18n-exempt: a log line, never shown
+      this.onProblem("Android pairing identities cannot be read; view pairings are not admitted.");
+    }
+    try {
       const path = join(this.dir, ANDROID_SYSTEMS_FILE);
       if (existsSync(path))
         this.android = new Map(
@@ -154,6 +235,13 @@ export class DeviceSystems {
     this.writeFile(ANDROID_SYSTEMS_FILE, {
       version: 1,
       devices: Object.fromEntries(this.android),
+    });
+  }
+
+  private saveAndroidPairings(): void {
+    this.writeFile(ANDROID_PAIRINGS_FILE, {
+      version: 1,
+      devices: Object.fromEntries(this.androidPairings),
     });
   }
 }

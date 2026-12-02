@@ -5,31 +5,20 @@ import type { NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
 import { CONNECTION_PORT, type DeviceUser } from "@shared/connection";
 import {
-  automaticStartupSchema,
-  deviceChipSchema,
   deviceRunsWork,
   grantRoutes,
   PAIRING_LINK_ALSO_MAX,
   parsePairingLink,
 } from "@shared/devices";
 import { afterEach, describe, expect, it } from "vitest";
-import { z } from "zod";
+import {
+  preA4PairingListSchema,
+  preA4SystemsFileSchema,
+} from "../../../tests/helpers/preA4PairingReaders";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { createKeyIdentity, type KeyIdentity } from "./identity";
 import { DevicePairing, type DevicePairingOptions } from "./pairing";
-import { ANDROID_SYSTEMS_FILE, listSchema, SYSTEMS_FILE } from "./pairingRecords";
-
-const legacySystemsFileSchema = z.strictObject({
-  version: z.literal(1),
-  devices: z.record(
-    z.string(),
-    z.strictObject({
-      automaticStartup: automaticStartupSchema.optional(),
-      system: z.enum(["macos", "linux", "windows", "ios"]).optional(),
-      chip: deviceChipSchema.optional(),
-    }),
-  ),
-});
+import { ANDROID_SYSTEMS_FILE, SYSTEMS_FILE } from "./pairingRecords";
 
 /**
  * Pairing on its own (docs/devices.md): links, the claim, the list on disk
@@ -1140,7 +1129,7 @@ describe("device pairing", () => {
     });
     expect(statSync(join(dir, "systems.json")).mode & 0o777).toBe(0o600);
     // The legacy reader sees unchanged records without platform-specific fields.
-    const legacyRead = listSchema.parse(
+    const legacyRead = preA4PairingListSchema.parse(
       JSON.parse(readFileSync(join(dir, "devices.json"), "utf8")),
     );
     expect(legacyRead.devices.map(({ id: deviceId }) => deviceId)).toEqual(
@@ -1149,7 +1138,7 @@ describe("device pairing", () => {
     expect(legacyRead.devices).toHaveLength(3);
     expect(legacyRead.devices.every((device) => !("system" in device))).toBe(true);
 
-    const legacySystems = legacySystemsFileSchema.parse(
+    const legacySystems = preA4SystemsFileSchema.parse(
       JSON.parse(readFileSync(join(dir, SYSTEMS_FILE), "utf8")),
     );
     expect(legacySystems.devices).toMatchObject({
