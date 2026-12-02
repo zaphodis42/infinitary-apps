@@ -24,11 +24,11 @@ function pairingAt(dir = scratchDir("infinitary-android-pairing-")) {
   return { pairing, dir };
 }
 
-function shown(identity: KeyIdentity): IncomingMessage {
+function shown(identity: KeyIdentity, remoteAddress = "192.168.1.30"): IncomingMessage {
   return {
     headers: {},
     socket: {
-      remoteAddress: "192.168.1.30",
+      remoteAddress,
       getPeerX509Certificate: () => new X509Certificate(identity.cert),
     },
   } as unknown as IncomingMessage;
@@ -44,50 +44,74 @@ function claimAndroid(pairing: DevicePairing, identity: KeyIdentity, link?: stri
 
 describe("Android pairing identity durability", () => {
   // Intent: INA-36 requires a saved Android identity before a pairing grant can be returned.
-  it("does not grant an Android pairing unless its identity and system records can be saved", () => {
+  it("retries a failed Android identity save with the same invitation and tolerates missing display metadata", () => {
     const { pairing, dir } = pairingAt();
     const identity = createKeyIdentity("Android phone");
+    const invitation = pairing.invite({ kind: "view" });
     mkdirSync(join(dir, ANDROID_PAIRINGS_FILE), { recursive: true });
 
-    expect(() => claimAndroid(pairing, identity)).toThrow();
+    expect(() => claimAndroid(pairing, identity, invitation.link)).toThrow();
     expect(pairing.list()).toEqual([]);
 
     rmSync(join(dir, ANDROID_PAIRINGS_FILE), { recursive: true, force: true });
-    mkdirSync(join(dir, ANDROID_SYSTEMS_FILE), { recursive: true });
-    expect(() => claimAndroid(pairing, identity)).toThrow();
-    expect(pairing.list()).toEqual([]);
-
-    rmSync(join(dir, ANDROID_SYSTEMS_FILE), { recursive: true, force: true });
-    expect(claimAndroid(pairing, identity)).toMatchObject({ ok: true });
+    expect(claimAndroid(pairing, identity, invitation.link)).toMatchObject({ ok: true });
     const paired = pairing.list()[0];
     if (!paired) throw new Error("The successful Android pairing must be listed.");
-    expect(
-      JSON.parse(readFileSync(join(dir, ANDROID_SYSTEMS_FILE), "utf8")).devices[paired.id],
-    ).toMatchObject({ system: "android" });
-    const storedDevices = JSON.parse(readFileSync(join(dir, "devices.json"), "utf8"));
-    const storedPairing = storedDevices.devices.find(
+    const savedDevices = JSON.parse(readFileSync(join(dir, "devices.json"), "utf8"));
+    const savedPairing = savedDevices.devices.find(
       (entry: { id: string }) => entry.id === paired.id,
     );
-    if (!storedPairing) throw new Error("The Android device record must be persisted.");
+    if (!savedPairing) throw new Error("The Android device record must be persisted.");
     expect(
       JSON.parse(readFileSync(join(dir, ANDROID_PAIRINGS_FILE), "utf8")).devices[paired.id],
-    ).toMatchObject({ keyPin: storedPairing.keyPin });
+    ).toMatchObject({ keyPin: savedPairing.keyPin });
+
+    const metadataDir = scratchDir("infinitary-android-pairing-");
+    mkdirSync(join(metadataDir, ANDROID_SYSTEMS_FILE), { recursive: true });
+    const metadataUnavailable = pairingAt(metadataDir).pairing;
+    const metadataIdentity = createKeyIdentity("Android phone");
+    const metadataInvitation = metadataUnavailable.invite({ kind: "view" });
+    expect(
+      claimAndroid(metadataUnavailable, metadataIdentity, metadataInvitation.link),
+    ).toMatchObject({
+      ok: true,
+    });
+    expect(metadataUnavailable.admit(shown(metadataIdentity))).toMatchObject({
+      kind: "view",
+      system: "android",
+    });
+    const metadataPairing = metadataUnavailable.list()[0];
+    if (!metadataPairing) throw new Error("The Android device record must be persisted.");
+    const metadataDevices = JSON.parse(readFileSync(join(metadataDir, "devices.json"), "utf8"));
+    const storedMetadataPairing = metadataDevices.devices.find(
+      (entry: { id: string }) => entry.id === metadataPairing.id,
+    );
+    if (!storedMetadataPairing) throw new Error("The Android device record must be persisted.");
+    expect(
+      JSON.parse(readFileSync(join(metadataDir, ANDROID_PAIRINGS_FILE), "utf8")).devices[
+        metadataPairing.id
+      ],
+    ).toMatchObject({ keyPin: storedMetadataPairing.keyPin });
+    expect(() => readFileSync(join(metadataDir, ANDROID_SYSTEMS_FILE), "utf8")).toThrow();
   });
 
-  // Intent: INA-36 requires a saved Android identity before a pairing grant can be returned.
-  it("does not grant an Android pairing when system records make its identity unavailable", () => {
+  // Intent: INA-36 requires view admission to fail closed when both Android identity sources are unavailable.
+  it("does not grant an Android pairing when both identity records are unreadable", () => {
     const dir = scratchDir("infinitary-android-pairing-");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, SYSTEMS_FILE), "{ unreadable");
+    writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
+    writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), "{ unreadable");
     const { pairing } = pairingAt(dir);
 
-    expect(() => claimAndroid(pairing, createKeyIdentity("Android phone"))).toThrow();
+    expect(claimAndroid(pairing, createKeyIdentity("Android phone"))).toMatchObject({
+      ok: false,
+      refused: "unknown",
+    });
     expect(pairing.list()).toEqual([]);
-    expect(() => readFileSync(join(dir, ANDROID_SYSTEMS_FILE), "utf8")).toThrow();
   });
 
-  // Intent: INA-36 requires admission to fail closed when Android identity cannot be read.
-  it("limits unreadable Android-store refusals to Android and unidentified views", () => {
+  // Intent: INA-36 keeps Android view authority tied to readable pairing identity, not display metadata.
+  it("admits Android with a readable key identity when display metadata is unreadable", () => {
     const dir = scratchDir("infinitary-android-pairing-");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), "{ unreadable");
@@ -123,7 +147,10 @@ describe("Android pairing identity durability", () => {
     expect(ios).toMatchObject({ ok: true, grant: { kind: "view" } });
     expect(worker).toMatchObject({ ok: true, grant: { kind: "work" } });
     expect(unidentifiedView).toMatchObject({ ok: false, refused: "unknown" });
-    expect(() => claimAndroid(pairing, createKeyIdentity("Android phone"))).toThrow();
+    expect(claimAndroid(pairing, createKeyIdentity("Android phone"))).toMatchObject({
+      ok: true,
+      grant: { kind: "view" },
+    });
   });
 
   // Android identity comes from the paired key, never a later hello.
@@ -233,10 +260,11 @@ describe("Android pairing identity durability", () => {
     expect(reopened.admit(shown(unidentifiedIdentity))).toBeNull();
   });
 
-  // Intent: INA-36 requires the saved Android identity to control view-only authority and push eligibility.
-  it("keeps saved Android identity authoritative over stale iOS metadata when Android metadata is missing or unreadable", () => {
+  // Intent: INA-36 preserves Android authority and existing iOS and worker behavior across record failures.
+  it("keeps Android identity authoritative over stale iOS metadata while preserving iOS and work pairings", () => {
     const { pairing, dir } = pairingAt();
     const iosIdentity = createKeyIdentity("iPhone");
+    const workerIdentity = createKeyIdentity("Worker computer");
     const ios = pairing.claim(
       {
         code: parsePairingLink(pairing.invite({ kind: "view" }).link).code,
@@ -246,15 +274,26 @@ describe("Android pairing identity durability", () => {
       },
       shown(iosIdentity),
     );
+    const worker = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "work" }).link).code,
+        kind: "work",
+        name: "Worker computer",
+        user: { name: "builder", uid: 502 },
+      },
+      shown(workerIdentity),
+    );
     const androidIdentity = createKeyIdentity("Android phone");
     const android = claimAndroid(pairing, androidIdentity);
-    if (!ios.ok || !android.ok) throw new Error("Both phone pairings must be saved first.");
+    if (!ios.ok || !worker.ok || !android.ok)
+      throw new Error("The iOS, worker, and Android pairings must be saved first.");
 
     const systems = JSON.parse(readFileSync(join(dir, SYSTEMS_FILE), "utf8"));
     const savedIosRecord = systems.devices[ios.grant.deviceId];
     expect(savedIosRecord).toEqual({ system: "ios" });
     systems.devices[android.grant.deviceId] = savedIosRecord;
     writeFileSync(join(dir, SYSTEMS_FILE), JSON.stringify(systems));
+    const androidSystemsText = readFileSync(join(dir, ANDROID_SYSTEMS_FILE), "utf8");
     const storedDevices = JSON.parse(readFileSync(join(dir, "devices.json"), "utf8"));
     const savedAndroidIdentity = storedDevices.devices.find(
       (entry: { id: string }) => entry.id === android.grant.deviceId,
@@ -291,16 +330,24 @@ describe("Android pairing identity durability", () => {
         code: parsePairingLink(missingAndroidMetadata.invite({ kind: "mac" }).link).code,
         kind: "mac",
         name: "Android phone",
-        system: "ios",
+        user: { name: "builder", uid: 502 },
+        system: "macos",
         again: true,
       },
-      shown(androidIdentity),
+      shown(androidIdentity, "203.0.113.44"),
     );
-    expect(reconnect).toMatchObject({ ok: true, grant: { kind: "view" } });
+    expect(reconnect).toEqual({
+      ok: true,
+      grant: { deviceId: android.grant.deviceId, kind: "view" },
+    });
 
     writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), "{ unreadable");
     const unreadableAndroidMetadata = pairingAt(dir).pairing;
-    expect(unreadableAndroidMetadata.admit(shown(androidIdentity))).toBeNull();
+    expect(unreadableAndroidMetadata.admit(shown(androidIdentity))).toMatchObject({
+      id: android.grant.deviceId,
+      kind: "view",
+      system: "android",
+    });
     expect(unreadableAndroidMetadata.admit(shown(iosIdentity))).toMatchObject({
       id: ios.grant.deviceId,
       kind: "view",
@@ -310,16 +357,118 @@ describe("Android pairing identity durability", () => {
     expect(() => unreadableAndroidMetadata.setPush(android.grant.deviceId, null)).toThrow(
       "Only a paired iOS device has its cards pushed.",
     );
-    const refusedReconnect = unreadableAndroidMetadata.claim(
+    const androidReconnect = unreadableAndroidMetadata.claim(
       {
         code: parsePairingLink(unreadableAndroidMetadata.invite({ kind: "mac" }).link).code,
         kind: "mac",
         name: "Android phone",
+        user: { name: "builder", uid: 502 },
+        system: "macos",
+        again: true,
+      },
+      shown(androidIdentity, "203.0.113.44"),
+    );
+    expect(androidReconnect).toMatchObject({ ok: true, grant: { kind: "view" } });
+
+    writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), androidSystemsText);
+    writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
+    const unreadableAndroidIdentity = pairingAt(dir).pairing;
+    expect(unreadableAndroidIdentity.admit(shown(androidIdentity))).toMatchObject({
+      id: android.grant.deviceId,
+      kind: "view",
+      system: "android",
+    });
+    expect(unreadableAndroidIdentity.admit(shown(iosIdentity))).toMatchObject({
+      id: ios.grant.deviceId,
+      kind: "view",
+      system: "ios",
+    });
+    const androidIdentityReconnect = unreadableAndroidIdentity.claim(
+      {
+        code: parsePairingLink(unreadableAndroidIdentity.invite({ kind: "mac" }).link).code,
+        kind: "mac",
+        name: "Android phone",
+        user: { name: "builder", uid: 502 },
+        system: "macos",
+        again: true,
+      },
+      shown(androidIdentity, "203.0.113.44"),
+    );
+    expect(androidIdentityReconnect).toMatchObject({
+      ok: true,
+      grant: { deviceId: android.grant.deviceId, kind: "view" },
+    });
+    expect(unreadableAndroidIdentity.admit(shown(workerIdentity))).toMatchObject({
+      id: worker.grant.deviceId,
+      kind: "work",
+    });
+    const legacyIosReconnect = unreadableAndroidIdentity.claim(
+      {
+        code: parsePairingLink(unreadableAndroidIdentity.invite({ kind: "mac" }).link).code,
+        kind: "mac",
+        name: "iPhone",
         system: "ios",
         again: true,
       },
-      shown(androidIdentity),
+      shown(iosIdentity),
     );
-    expect(refusedReconnect).toMatchObject({ ok: false, refused: "unknown" });
+    expect(legacyIosReconnect).toMatchObject({
+      ok: true,
+      grant: { deviceId: ios.grant.deviceId, kind: "view" },
+    });
+    expect(unreadableAndroidIdentity.setPush(ios.grant.deviceId, null)).toEqual({ kept: false });
+    expect(() => unreadableAndroidIdentity.setPush(android.grant.deviceId, null)).toThrow(
+      "Only a paired iOS device has its cards pushed.",
+    );
+  });
+
+  // Intent: INA-36 preserves legacy iPhone recovery when its saved display-system record is absent.
+  it("recovers a legacy iPhone from its reported system when the saved record is missing", () => {
+    const { pairing, dir } = pairingAt();
+    const iosIdentity = createKeyIdentity("iPhone");
+    const ios = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "view" }).link).code,
+        kind: "view",
+        name: "iPhone",
+        system: "ios",
+      },
+      shown(iosIdentity),
+    );
+    if (!ios.ok) throw new Error("The iPhone pairing must be saved first.");
+
+    const systems = JSON.parse(readFileSync(join(dir, SYSTEMS_FILE), "utf8"));
+    delete systems.devices[ios.grant.deviceId];
+    writeFileSync(join(dir, SYSTEMS_FILE), JSON.stringify(systems));
+    writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), "{ unreadable");
+    const reopened = pairingAt(dir).pairing;
+    const invitation = reopened.invite({ kind: "mac" });
+    const code = parsePairingLink(invitation.link).code;
+    const reconnect = reopened.claim(
+      {
+        code,
+        kind: "mac",
+        name: "iPhone",
+        system: "ios",
+        again: true,
+      },
+      shown(iosIdentity),
+    );
+
+    expect(reconnect).toMatchObject({
+      ok: true,
+      grant: { deviceId: ios.grant.deviceId, kind: "view" },
+    });
+    expect(
+      reopened.claim(
+        { code, kind: "mac", name: "iPhone", system: "ios", again: true },
+        shown(iosIdentity),
+      ),
+    ).toMatchObject({ ok: false, refused: "used" });
+    expect(reopened.admit(shown(iosIdentity))).toMatchObject({
+      id: ios.grant.deviceId,
+      kind: "view",
+      system: "ios",
+    });
   });
 });

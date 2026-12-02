@@ -1,5 +1,5 @@
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { CONNECTION_MAX_FRAME_BYTES } from "@shared/connection";
@@ -669,6 +669,10 @@ describe("copies that reach each other", () => {
       join(sourceDir, ANDROID_PAIRINGS_FILE),
       "utf8",
     );
+    const androidSystemsText = files[`devices/${ANDROID_SYSTEMS_FILE}`];
+    const androidPairingsText = files[`devices/${ANDROID_PAIRINGS_FILE}`];
+    if (!androidSystemsText || !androidPairingsText)
+      throw new Error("Both Android identity records must be included in the copy.");
     await fullCopy(mini, files);
 
     const address = mini.listens[0] ?? "";
@@ -687,10 +691,28 @@ describe("copies that reach each other", () => {
       return status;
     };
 
+    const copiedDevices = join(mini.workDir, STANDBY_DIR, STANDBY_COPY, "devices");
+    const androidSystemsPath = join(copiedDevices, ANDROID_SYSTEMS_FILE);
+    const androidPairingsPath = join(copiedDevices, ANDROID_PAIRINGS_FILE);
+
     expect(await dialPhone(android)).toBe(401);
     expect(await dialPhone(ios)).toBe(101);
-    rmSync(join(mini.workDir, STANDBY_DIR, STANDBY_COPY, "devices", ANDROID_SYSTEMS_FILE));
+    rmSync(androidSystemsPath);
     expect(await dialPhone(android)).toBe(401);
     expect(await dialPhone(ios)).toBe(101);
+
+    writeFileSync(androidSystemsPath, androidSystemsText);
+    writeFileSync(androidPairingsPath, "{ unreadable");
+    expect(await dialPhone(android)).toBe(401);
+    expect(await dialPhone(ios)).toBe(101);
+
+    writeFileSync(androidSystemsPath, "{ unreadable");
+    writeFileSync(androidPairingsPath, androidPairingsText);
+    expect(await dialPhone(android)).toBe(401);
+    expect(await dialPhone(ios)).toBe(101);
+
+    writeFileSync(androidPairingsPath, "{ unreadable");
+    expect(await dialPhone(android)).toBe(401);
+    expect(await dialPhone(ios)).toBe(401);
   });
 });

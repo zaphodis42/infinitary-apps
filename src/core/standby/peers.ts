@@ -511,23 +511,44 @@ export class StandbyPeers {
         JSON.parse(readFileSync(this.recordFile("devices/systems.json"), "utf8")),
       );
       const androidSystemsPath = this.recordFile(`devices/${ANDROID_SYSTEMS_FILE}`);
-      const androidSystems = androidSystemsFileSchema.parse(
-        existsSync(androidSystemsPath)
-          ? JSON.parse(readFileSync(androidSystemsPath, "utf8"))
-          : { version: 1, devices: {} },
-      );
       const androidPairingsPath = this.recordFile(`devices/${ANDROID_PAIRINGS_FILE}`);
-      const androidPairings = androidPairingsFileSchema.parse(
-        existsSync(androidPairingsPath)
-          ? JSON.parse(readFileSync(androidPairingsPath, "utf8"))
-          : { version: 1, devices: {} },
-      );
+      let androidSystemsUnreadable = false;
+      let androidPairingsUnreadable = false;
+      let androidSystemIds = new Set<string>();
+      let androidPairingIds = new Set<string>();
+      try {
+        androidSystemIds = new Set(
+          Object.keys(
+            androidSystemsFileSchema.parse(
+              existsSync(androidSystemsPath)
+                ? JSON.parse(readFileSync(androidSystemsPath, "utf8"))
+                : { version: 1, devices: {} },
+            ).devices,
+          ),
+        );
+      } catch {
+        androidSystemsUnreadable = true;
+      }
+      try {
+        androidPairingIds = new Set(
+          Object.keys(
+            androidPairingsFileSchema.parse(
+              existsSync(androidPairingsPath)
+                ? JSON.parse(readFileSync(androidPairingsPath, "utf8"))
+                : { version: 1, devices: {} },
+            ).devices,
+          ),
+        );
+      } catch {
+        androidPairingsUnreadable = true;
+      }
+      if (androidPairingsUnreadable && androidSystemsUnreadable) return false;
       return listed.devices.some(
         (device) =>
           device.keyPin === pin &&
           systems.devices[device.id]?.system === "ios" &&
-          androidSystems.devices[device.id]?.system !== "android" &&
-          !androidPairings.devices[device.id],
+          !androidSystemIds.has(device.id) &&
+          !androidPairingIds.has(device.id),
       );
     } catch {
       return false;

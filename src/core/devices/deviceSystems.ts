@@ -32,13 +32,10 @@ export class DeviceSystems {
 
   get(deviceId: string, keyPin?: string): SystemRecord | undefined {
     const identity = this.androidPairingIdentity(deviceId, keyPin);
-    if (identity === null) return undefined;
+    if (identity === null)
+      return this.legacyIosFallback(deviceId) ? this.systems.get(deviceId) : undefined;
     if (identity) return { ...this.android.get(deviceId), system: "android" };
     return this.systems.get(deviceId);
-  }
-
-  androidStoreReadable(): boolean {
-    return !this.androidUnreadable;
   }
 
   androidPairingIdentity(deviceId: string, keyPin?: string): boolean | null {
@@ -61,20 +58,21 @@ export class DeviceSystems {
       this.onProblem(`could not keep an Android pairing identity: ${(error as Error).message}`);
       return false;
     }
-    if (this.note(deviceId, { system: "android" }, { kind: "view", keyPin }, false)) return true;
-    this.remove(deviceId);
-    return false;
+    this.note(deviceId, { system: "android" }, { kind: "view", keyPin }, false);
+    return true;
   }
 
   canClaimView(system?: SystemRecord["system"]): boolean {
     return !this.androidPairingsUnreadable && (!this.androidUnreadable || Boolean(system));
   }
 
-  canAdmitView(deviceId: string, keyPin: string): boolean {
+  canAdmitView(deviceId: string, keyPin: string, reportedSystem?: SystemRecord["system"]): boolean {
     const identity = this.androidPairingIdentity(deviceId, keyPin);
-    if (this.androidPairingsUnreadable || identity === null) return false;
+    if (identity === null) return this.legacyIosFallback(deviceId);
+    if (identity) return true;
+    if (this.androidPairingsUnreadable) return false;
     const system = this.get(deviceId, keyPin)?.system;
-    return !this.androidUnreadable || (identity === false && Boolean(system));
+    return !this.androidUnreadable || Boolean(system) || reportedSystem === "ios";
   }
 
   rememberAndroidPairings(entries: readonly { id: string; keyPin: string }[]): void {
@@ -110,13 +108,16 @@ export class DeviceSystems {
   ): boolean {
     if (pairingUnreadable || this.systemsUnreadable || !pairing) return false;
     const identity = this.androidPairingIdentity(deviceId, pairing.keyPin);
-    if (pairing.kind === "view" && (this.androidPairingsUnreadable || identity === null))
-      return false;
+    const legacyIos =
+      pairing.kind === "view" &&
+      identity === null &&
+      said.system === "ios" &&
+      this.legacyIosFallback(deviceId);
+    if (pairing.kind === "view" && identity === null && !legacyIos) return false;
     const isAndroid = identity === true;
     if (said.system === "android" && !isAndroid) return false;
     const reported =
       isAndroid && said.system !== "android" ? { ...said, system: "android" as const } : said;
-    if (reported.system === "android" && this.androidUnreadable) return false;
     const records = isAndroid ? this.android : this.systems;
     const kept = records.get(deviceId);
     const previousSystem = this.systems.get(deviceId);
@@ -132,16 +133,18 @@ export class DeviceSystems {
     const removedAndroid = this.android.delete(deviceId);
     records.set(deviceId, next);
     if (isAndroid) {
-      try {
-        this.saveAndroid();
-      } catch (error) {
-        if (previousSystem) this.systems.set(deviceId, previousSystem);
-        else this.systems.delete(deviceId);
-        if (previousAndroid) this.android.set(deviceId, previousAndroid);
-        else this.android.delete(deviceId);
-        // i18n-exempt: a log line, never shown
-        this.onProblem(`could not keep what a device is: ${(error as Error).message}`);
-        return false;
+      if (!this.androidUnreadable) {
+        try {
+          this.saveAndroid();
+        } catch (error) {
+          if (previousSystem) this.systems.set(deviceId, previousSystem);
+          else this.systems.delete(deviceId);
+          if (previousAndroid) this.android.set(deviceId, previousAndroid);
+          else this.android.delete(deviceId);
+          // i18n-exempt: a log line, never shown
+          this.onProblem(`could not keep what a device is: ${(error as Error).message}`);
+          return false;
+        }
       }
       if (removedSystem && !this.systemsUnreadable) {
         try {
@@ -194,7 +197,9 @@ export class DeviceSystems {
     } catch {
       this.androidPairingsUnreadable = true;
       // i18n-exempt: a log line, never shown
-      this.onProblem("Android pairing identities cannot be read; view pairings are not admitted.");
+      this.onProblem(
+        "Android pairing identities cannot be read; new Android pairings are refused.",
+      );
     }
     try {
       const path = join(this.dir, ANDROID_SYSTEMS_FILE);
@@ -225,6 +230,14 @@ export class DeviceSystems {
         }
       }
     }
+  }
+
+  private legacyIosFallback(deviceId: string): boolean {
+    return (
+      this.androidPairingsUnreadable &&
+      !this.androidUnreadable &&
+      this.systems.get(deviceId)?.system === "ios"
+    );
   }
 
   private saveSystems(): void {

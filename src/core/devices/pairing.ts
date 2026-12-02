@@ -1099,9 +1099,6 @@ export class DevicePairing implements PairedDevices {
     const { system } = request.data;
     if (isPhone({ system }) && link.kind === "work") return refuse("kind");
     if (this.unreadable) return refuse("unknown");
-    const androidStoreReadable = this.systems.androidStoreReadable();
-    if (!androidStoreReadable && system === "android")
-      throw new Error("The Android system records cannot be read.");
     const { user } = request.data;
     // A device that may run work says which macOS user it runs as.
     if (deviceRunsWork(link.kind) && !isPhone({ system }) && !user) return refuse("malformed");
@@ -1113,7 +1110,8 @@ export class DevicePairing implements PairedDevices {
         ? link.locality === "this-mac"
         : this.dialsFromThisMac(on.socket.remoteAddress);
     const kind = joinedKind(link.kind, onThisMac, request.data.window === true, system);
-    if (kind === "view" && !this.systems.canClaimView(system)) return refuse("unknown");
+    if (kind === "view" && !request.data.again && !this.systems.canClaimView(system))
+      return refuse("unknown");
     // Work run as the home's own user on this Mac could read and change
     // everything the captain can: it must run as another user here.
     // On Windows the user says its identifier, and the home compares its own.
@@ -1124,9 +1122,11 @@ export class DevicePairing implements PairedDevices {
     const listed = this.entries.find((entry) => entry.keyPin === devicePin);
     const reached = reachedOn(on.socket);
     if (request.data.again) {
-      if (listed?.kind === "view" && !this.systems.canAdmitView(listed.id, listed.keyPin))
+      if (listed?.kind === "view" && system === "ios")
+        this.systems.note(listed.id, { system }, listed, Boolean(this.unreadable));
+      if (listed?.kind === "view" && !this.systems.canAdmitView(listed.id, listed.keyPin, system))
         return refuse("unknown");
-      return this.foundAgain(link, listed, devicePin, request.data.found, reached);
+      return this.foundAgain(link, listed, devicePin, request.data.found, reached, system);
     }
     // One entry per key, so Remove always cuts the key off.
     if (listed) return refuse("paired");
@@ -1188,6 +1188,7 @@ export class DevicePairing implements PairedDevices {
     devicePin: string,
     found: FoundTools | undefined,
     reached: string | undefined,
+    reportedSystem: DeviceSystem | undefined,
   ): PairOutcome {
     if (!listed) {
       if (this.farewells.delete(devicePin)) {
@@ -1200,7 +1201,7 @@ export class DevicePairing implements PairedDevices {
     // work may use any link that adds one, and gains nothing by it.
     // A phone, a view, finds it again with the link for a Mac it joined by.
     const phone =
-      isPhone({ system: this.systems.get(listed.id, listed.keyPin)?.system }) &&
+      isPhone({ system: this.systems.get(listed.id, listed.keyPin)?.system ?? reportedSystem }) &&
       listed.kind === "view" &&
       link.kind !== "work";
     if (

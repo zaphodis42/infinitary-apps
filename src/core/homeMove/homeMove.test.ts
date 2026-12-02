@@ -24,7 +24,7 @@ import { DeviceOutOfReachError } from "../connection/connection";
 import type { CoreServices } from "../coreServices";
 import { readHomeNumber } from "../devices/homeNumber";
 import { DevicePairing } from "../devices/pairing";
-import { ANDROID_SYSTEMS_FILE } from "../devices/pairingRecords";
+import { ANDROID_SYSTEMS_FILE, SYSTEMS_FILE } from "../devices/pairingRecords";
 import type { CoreEventSink } from "../events";
 import { openDatabase } from "../storage/db";
 import { TaskService } from "../tasks/taskService";
@@ -99,7 +99,12 @@ describe("moving the first mate to a computer that runs work", () => {
 
   it("keeps Android pairing identity and iOS system when a home moves before they reconnect", async () => {
     const old = oldHome();
-    seedMixedPairedDevices(join(old.userData, "devices"));
+    const devicesDir = join(old.userData, "devices");
+    seedMixedPairedDevices(devicesDir);
+    const systemsPath = join(devicesDir, SYSTEMS_FILE);
+    const systems = JSON.parse(readFileSync(systemsPath, "utf8"));
+    systems.devices["android-phone"] = systems.devices["ios-phone"];
+    writeFileSync(systemsPath, JSON.stringify(systems));
     const to = destination();
     const { outgoing, progress } = move(old, to);
 

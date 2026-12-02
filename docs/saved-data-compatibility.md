@@ -450,6 +450,8 @@ The home keeps non-Android system and chip metadata in `devices/systems.json`, a
 It keeps Android system metadata in `devices/android-systems.json` and pairs Android authority to the device key in `devices/android-pairings.json`.
 The device list itself keeps its shape, so an older build reads it as before and never reads the new files.
 A `systems.json` this build cannot read is left as it is; non-Android devices read as computers, while saved Android pairings retain their view-only identity.
+Android pairing identity and Android display metadata are separate: a readable key-bound identity preserves Android view authority if `android-systems.json` is unreadable, and a readable Android-system record identifies an existing Android pairing if `android-pairings.json` is unreadable.
+When neither source establishes an identity, view admission fails closed.
 The format revision therefore stays at 1.
 
 ## Where a phone's cards are pushed

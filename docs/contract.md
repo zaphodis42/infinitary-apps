@@ -85,7 +85,7 @@ A computer that runs work is answered every request only on the home's own major
 A view - an iOS or Android phone, or a computer with Infinitary open that controls the home - updates on its own schedule, so it is answered every request from the home's view floor (`VIEW_FLOOR`, `src/shared/ipc.ts`) up to the home's major.
 A newer view says its own floor in its hello (`viewFloor`), and is answered every request on an older home whose major that floor reaches.
 An iOS phone keeps its established compatibility behavior when its hello has no floor; Android uses the current protocol and view-floor rules.
-The paired Android system, not a reconnecting hello, determines those phone restrictions.
+The Android identity bound to its paired key, not a reconnecting hello or display metadata, determines those phone restrictions.
 A computer viewing from before the floor says none and reads closed lists strictly, so it is answered as a computer that runs work is; a phone from before it reads those lists as text and is measured against the floor all the same.
 A client outside its window is answered its reads (`effect: "read"`) and sent every push, and each change (`effect: "change"`) is refused, as the result's error, until the older side is updated.
 A view outside its window is still answered the few changes `READ_ONLY_ASKS` lists (`src/shared/contractFeatures.ts`), each in a shape no major changes: a plain-text message to the first mate, `inf:converse` with one string, so the captain keeps talking to the first mate across a version split (`messages-while-reading`).
