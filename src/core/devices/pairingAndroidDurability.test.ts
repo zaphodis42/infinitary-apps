@@ -153,6 +153,42 @@ describe("Android pairing identity durability", () => {
     });
   });
 
+  // Intent: INA-36 requires an authenticated Android key to override an iOS reconnect report.
+  it("keeps Android identity when a reconnect reports iOS", () => {
+    const { pairing, dir } = pairingAt();
+    const identity = createKeyIdentity("Android phone");
+    const android = claimAndroid(pairing, identity);
+    if (!android.ok) throw new Error("The Android pairing must be saved first.");
+
+    const invitation = pairing.invite({ kind: "mac" });
+    const reconnect = pairing.claim(
+      {
+        code: parsePairingLink(invitation.link).code,
+        kind: "mac",
+        name: "Android phone",
+        system: "ios",
+        again: true,
+      },
+      shown(identity),
+    );
+
+    expect(reconnect).toMatchObject({
+      ok: true,
+      grant: { deviceId: android.grant.deviceId, kind: "view" },
+    });
+    expect(pairing.list()).toEqual([
+      expect.objectContaining({ id: android.grant.deviceId, kind: "view", system: "android" }),
+    ]);
+    expect(
+      JSON.parse(readFileSync(join(dir, ANDROID_SYSTEMS_FILE), "utf8")).devices[
+        android.grant.deviceId
+      ],
+    ).toMatchObject({ system: "android" });
+    expect(() => pairing.setPush(android.grant.deviceId, null)).toThrow(
+      "Only a paired iOS device has its cards pushed.",
+    );
+  });
+
   // Android identity comes from the paired key, never a later hello.
   it("does not let an Android hello reclassify an existing iOS or work pairing", () => {
     const { pairing } = pairingAt();
