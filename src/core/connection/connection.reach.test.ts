@@ -213,13 +213,14 @@ describe("the home's connection", () => {
   // while a phone from before the floor reads them as text and keeps changing things.
   it("keeps a computer viewing from before the floor on reads, and lets a phone from before it change things", async () => {
     const at = await home({ protocolVersion: "3.2.0", viewFloor: 2 });
-    const viewGrant = await at.join("view");
-    const computer = await connectClient(viewGrant, {
+    const computer = await connectClient(await at.join("view", "Old desktop"), {
       protocolVersion: "2.9.0",
       system: { system: "macos" },
     });
-    const unsaid = await connectClient(viewGrant, { protocolVersion: "2.9.0" });
-    const phone = await connectClient(viewGrant, {
+    const unsaid = await connectClient(await at.join("view", "Unclassified view"), {
+      protocolVersion: "2.9.0",
+    });
+    const phone = await connectClient(await at.join("view", "Legacy iPhone"), {
       protocolVersion: "2.9.0",
       system: { system: "ios" },
     });
@@ -546,13 +547,14 @@ describe("the home's connection", () => {
   // Secrets answers a computer's window that lists the change; a phone keeps only its approvals.
   it("answers Settings -> Secrets to a computer's window that lists the change, never to a phone or an older window", async () => {
     const at = await home();
-    const grant = await at.join("view");
-    const window = await connectClient(grant, {
+    const window = await connectClient(await at.join("view", "Desktop window"), {
       changes: ["secrets-from-a-view"],
       system: { system: "macos" },
     });
-    const older = await connectClient(grant, { system: { system: "macos" } });
-    const phone = await connectClient(grant, {
+    const older = await connectClient(await at.join("view", "Older desktop"), {
+      system: { system: "macos" },
+    });
+    const phone = await connectClient(await at.join("view", "Paired iPhone"), {
       changes: ["secrets-from-a-view"],
       system: { system: "ios" },
     });

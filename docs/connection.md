@@ -117,7 +117,8 @@ A journey waiting for first contact allows both phases, rather than failing a st
 Either way the device's cursor is then the welcome's `epoch` with the newest `seq` it holds.
 
 `access` is `full` when the hello's major is the home's own.
-A `view` connection is also `full` from the home's view floor (`VIEW_FLOOR`) up to the home's major, and on an older home when the `viewFloor` its hello said reaches that home's major, provided its hello says a floor or its saved paired system is iOS; a `work` connection is `read` on any other major (`contractAccess`, `docs/contract.md`).
+A `view` connection is also `full` from the home's view floor (`VIEW_FLOOR`) up to the home's major, and on an older home when the `viewFloor` its hello said reaches that home's major, provided its hello says a floor or its saved paired system is iOS.
+A legacy pairing with no saved system retains the iOS hello fallback; a `work` connection is `read` on any other major (`contractAccess`, `docs/contract.md`).
 Android uses the current protocol and view-floor rules; it does not inherit iOS's floor-less compatibility path.
 Both sides ignore a frame's fields they do not know, so a later minor can add one.
 

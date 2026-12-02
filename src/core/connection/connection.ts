@@ -676,7 +676,8 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
         return;
       }
       client.role = role;
-      const system = client.device.system;
+      // Older iOS pairings may lack a saved system; preserve only their iOS hello fallback.
+      const system = client.device.system ?? (hello.system === "ios" ? "ios" : undefined);
       const trustedHello = { ...hello, system };
       // A replay that would weigh more than what a reload reads first reloads instead.
       const replay = replayFor(role, hello);
