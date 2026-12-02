@@ -12,6 +12,7 @@ import {
   deviceConnecting,
   deviceLabel,
   deviceRunsWork,
+  isPhone,
   LINK_SAY,
   namesInWords,
   reachFrom,
@@ -274,7 +275,7 @@ function seenWords(device: DeviceView, now: number): string {
  * project held to this computer's chip.
  */
 function whatDevice(device: DeviceView): string {
-  return device.chip && device.system !== "ios"
+  return device.chip && !isPhone(device)
     ? `${aDevice(device)} · ${chipWords(device.chip, device.system)}`
     : aDevice(device);
 }

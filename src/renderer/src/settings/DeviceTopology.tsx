@@ -1,4 +1,4 @@
-import { type DeviceView, deviceLabel, deviceRunsWork, reachFrom } from "@shared/devices";
+import { type DeviceView, deviceLabel, deviceRunsWork, isPhone, reachFrom } from "@shared/devices";
 import { formatNumber } from "@shared/i18n/format";
 import * as m from "@shared/i18n/messages.generated";
 import {
@@ -272,7 +272,7 @@ export function DeviceTopology({
         onClick={() => select(device?.id ?? null)}
       >
         {device ? (
-          <DeviceGlyph phone={device.system === "ios"} />
+          <DeviceGlyph phone={isPhone(device)} />
         ) : (
           <HomeGlyph turning={turn} onEnd={() => setTurn(false)} />
         )}

@@ -44,7 +44,7 @@ import {
   takesWork,
 } from "@shared/contractFeatures";
 import { COMPUTER, HOME } from "@shared/deviceNames";
-import { type DeviceRole, deviceMayBe, deviceNameSchema } from "@shared/devices";
+import { type DeviceRole, deviceMayBe, deviceNameSchema, isPhone } from "@shared/devices";
 import { type FmEvent, isStreamedEvent } from "@shared/events";
 import { HOME_MOVE_START_HERE, HOME_MOVED_LIVE } from "@shared/homeMove";
 import {
@@ -678,7 +678,7 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
       client.role = role;
       // A replay that would weigh more than what a reload reads first reloads instead.
       const replay = replayFor(role, hello);
-      const phone = role === "view" && hello.system === "ios";
+      const phone = role === "view" && isPhone({ system: hello.system });
       const reload = replay ? reloadBytes(phone) : undefined;
       const missed =
         replay && (reload === undefined || replayBytes(replay) <= reload) ? replay : null;

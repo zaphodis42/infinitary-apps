@@ -16,11 +16,11 @@ The connection that carries a paired device's requests and pushes is `docs/conne
     It can control this first mate while Infinitary is open there (`docs/view.md`), and it can run work: there the app itself runs the work, started with no window (`docs/helper.md`).
   - `work`: runs work only - another macOS user on this Mac, which never controls, or another Mac added before a Mac could do both.
     Its work asks only the work requests about a conversation its home opened there, and is asked only its home's orders (`docs/helper.md`, "Holding a conversation").
-  - `view`: only controls - a Mac that joined with a link before a Mac could do both, or a second app on this Mac (below, "Joining").
+  - `view`: only controls - a Mac that joined with a link before a Mac could do both, a second app on this Mac, or a phone (below, "Joining").
     A device keeps its kind until it is added again: a list saved before `mac` existed loads as it was, an old `view` keeps controlling and an old `work` keeps running work, and neither gains the other ability (`deviceControls`, `deviceRunsWork`).
     A Mac still runs nothing until a project is set to run on it (`docs/helper.md`, "Runs on").
-- **What a device is** - the system it runs (`macos`, `linux`, `windows`, or `ios` for a phone) and its chip (`arm64` or `x64`, `deviceSystemSchema` and `deviceChipSchema`) - is the device's own word, said in every hello (`docs/connection.md`, "The handshake and the numbering") from the platform profile (`thisDeviceSystem`, `src/core/platform.ts`).
-  The home keeps it beside the device's kind, never as a kind of its own, and Settings -> Devices and every other reader see it on the device as `system` and `chip`: a phone is a `view` whose system is `ios`.
+- **What a device is** - the system it runs (`macos`, `linux`, `windows`, `ios`, or `android` for a phone) and its chip (`arm64` or `x64`, `deviceSystemSchema` and `deviceChipSchema`) - is the device's own word, said in every hello (`docs/connection.md`, "The handshake and the numbering") from the device's platform profile.
+  The home keeps it beside the device's kind, never as a kind of its own, and Settings -> Devices and every other reader see it on the device as `system` and `chip`: a phone is a `view` whose system is `ios` or `android`.
   A device that has not said it since the home began keeping it has neither, and a device keeps what it said last until it says something new.
   The words a person reads name a device by it (`deviceNoun`, `src/shared/deviceNames.ts`): a phone is "a phone", and every computer - a Mac, a Linux computer, later a Windows one - is "a computer", as is a device that never said.
   The saved kinds keep their ids: `mac` names the kind that both controls and runs work, whatever system it runs.
@@ -87,7 +87,8 @@ A device never joins because a page or a document opened a link.
    A user's name may hold a space, as Windows' often do, but never at either end; the work mode adds `"found": { "git", "claudeCode" }`, what it has there (`docs/helper.md`, "Joining"); and Infinitary at its first launch adds `"window": true`.
    `name` is the device's own label, such as its computer name.
    The home pairs it as the link's kind, but for a link for a Mac used from this Mac itself (`joinedKind`): Infinitary at a second app's first launch joins as a `view`, and the work mode as another user here as `work`, refused as `same-user` when it runs as the home's own user.
-   A phone adds `"system": "ios"` and no `user`: it joins as a `view` whichever link it used, a link for a Mac or an older home's `view`, so it is never a computer a project can run on and Settings -> Devices' "Runs on" never lists it.
+   A phone adds `"system": "ios"` or `"system": "android"` and no `user`: it joins as a `view` whichever link it used, a link for a Mac or an older home's `view`, so it is never a computer a project can run on and Settings -> Devices' "Runs on" never lists it.
+   Android views negotiate with the current protocol and view-floor rules; iOS retains its established compatibility behavior.
    Infinitary at its first launch on a Windows PC adds `"system": "windows"` with its `user`, and joins a link for a Mac as a Mac does, a computer that controls and runs work (`systemRunsWork`, `src/shared/devices.ts`; INF-4260's plan, piece 10: "A PC joined as a window can also run work, with no new link").
    A PC that joined before Windows ran work, as a `view`, stays one; it joins again with a new link to run work.
    An older home refuses the identifier as `malformed`, and a home on a version from before a Windows PC ran work is sent the system too, so it lists the PC as a `view`.

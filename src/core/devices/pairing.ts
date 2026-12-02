@@ -23,6 +23,7 @@ import {
   deviceLabel,
   deviceRunsWork,
   type HomeFirewall,
+  isIosPhone,
   isPhone,
   PAIRING_LINK_ALSO_MAX,
   PAIRING_LINK_TTL_MS,
@@ -673,8 +674,8 @@ export class DevicePairing implements PairedDevices {
     this.phonePushRecords.refuseWhileUnreadable();
     if (!this.entries.some((entry) => entry.id === deviceId))
       throw new Error("No device with that id is on the list.");
-    if (!isPhone({ system: this.systems.get(deviceId)?.system }))
-      throw new Error("Only a paired phone has its cards pushed.");
+    if (!isIosPhone({ system: this.systems.get(deviceId)?.system }))
+      throw new Error("Only a paired iOS device has its cards pushed.");
     return this.phonePushRecords.set(deviceId, registration);
   }
 

@@ -183,7 +183,8 @@ describe("Settings -> Devices", () => {
   });
 
   // INF-1456, the captain's answer: each computer's row names its chip, "one
-  // word on the computer's row, from what it already said at pairing".
+  // word on the computer's row, from what it already said at pairing". INA-7 A4
+  // extends the same phone identity to Android.
   it("names each device by what it said it is: a Mac or a Linux computer is a computer with its chip, a phone a phone", () => {
     const joined = `joined today ${time(AIR.pairedAt)}`;
     expect(deviceIdentity({ ...AIR, system: "macos", chip: "arm64" }, NOW)).toBe(
@@ -196,9 +197,11 @@ describe("Settings -> Devices", () => {
       `a computer · Intel or AMD · ${joined}`,
     );
     expect(deviceIdentity({ ...AIR, system: "ios" }, NOW)).toBe(`a phone · ${joined}`);
+    expect(deviceIdentity({ ...AIR, system: "android" }, NOW)).toBe(`a phone · ${joined}`);
     expect(deviceIdentity(AIR, NOW)).toBe(`a computer · ${joined}`);
-    const html = render({ devices: [{ ...AIR, id: "pocket", name: "Pocket", system: "ios" }] });
+    const html = render({ devices: [{ ...AIR, id: "pocket", name: "Pocket", system: "android" }] });
     expect(words(html)).toContain("a phone · joined today");
+    expect(html.match(/data-device-glyph="handset"/g)).toHaveLength(1);
     expect(acts(html)).toContain("remove");
   });
 

@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { createKeyIdentity, type KeyIdentity } from "./identity";
 import { DevicePairing, type DevicePairingOptions } from "./pairing";
+import { listSchema } from "./pairingRecords";
 
 /**
  * Pairing on its own (docs/devices.md): links, the claim, the list on disk
@@ -428,6 +429,42 @@ describe("device pairing", () => {
       ok: false,
       refused: "paired",
     });
+  });
+
+  // INA-7 A4: each desktop invitation kind must preserve Android's view-only authority.
+  it("joins Android as a view from each suitable invitation and refuses a work invitation", () => {
+    const { pairing } = pairingAt();
+    const androidClaim = (kind: "mac" | "view" | "work", name: string) =>
+      pairing.claim(
+        {
+          code: parsePairingLink(pairing.invite({ kind }).link).code,
+          kind,
+          name,
+          system: "android",
+        },
+        shown(createKeyIdentity(name)),
+      );
+    expect(androidClaim("mac", "Android from Mac invite")).toMatchObject({
+      ok: true,
+      grant: { kind: "view" },
+    });
+    expect(androidClaim("view", "Android from view invite")).toMatchObject({
+      ok: true,
+      grant: { kind: "view" },
+    });
+    expect(androidClaim("work", "Android from work invite")).toMatchObject({
+      ok: false,
+      refused: "kind",
+    });
+    expect(pairing.list()).toEqual([
+      expect.objectContaining({ name: "Android from Mac invite", kind: "view", system: "android" }),
+      expect.objectContaining({
+        name: "Android from view invite",
+        kind: "view",
+        system: "android",
+      }),
+    ]);
+    expect(pairing.list().some((device) => deviceRunsWork(device.kind))).toBe(false);
   });
 
   it("lets a phone find this Mac again with a link for a Mac, keeping it a view", () => {
@@ -1040,6 +1077,7 @@ describe("device pairing", () => {
     expect(() => after.removeWhenBack(id, true)).toThrow("No device with that id");
   });
 
+  // INA-7 A4: current and legacy readers preserve mixed Android and iOS identities.
   it("keeps what each device said it is beside the list, where an older app never reads it", () => {
     const { pairing, dir, clock, problems } = pairingAt();
     const link = pairing.invite({ kind: "work" }).link;
@@ -1048,38 +1086,78 @@ describe("device pairing", () => {
     const id = joined.grant.deviceId;
     // Before its first hello the list says nothing of what it is.
     expect(pairing.list()[0]).not.toHaveProperty("system");
+    const ios = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "view" }).link).code,
+        kind: "view",
+        name: "Existing iPhone",
+        system: "ios",
+      },
+      shown(createKeyIdentity("Existing iPhone")),
+    );
+    const android = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "view" }).link).code,
+        kind: "view",
+        name: "Android phone",
+        system: "android",
+      },
+      shown(createKeyIdentity("Android phone")),
+    );
+    if (!ios.ok || !android.ok) throw new Error("both phones join");
     let heard = 0;
     pairing.subscribe(() => {
       heard += 1;
     });
     pairing.noteSystem(id, { system: "linux", chip: "x64" });
     pairing.noteSystem(id, { system: "linux", chip: "x64" });
+    pairing.noteSystem(ios.grant.deviceId, { system: "ios" });
+    pairing.noteSystem(android.grant.deviceId, { system: "android" });
     pairing.noteSystem("not-on-the-list", { system: "macos" });
     expect(heard).toBe(1);
-    expect(pairing.list()[0]).toMatchObject({ id, system: "linux", chip: "x64" });
-    expect(statSync(join(dir, "systems.json")).mode & 0o777).toBe(0o600);
-    // The list an older app reads is the list it knows.
-    expect(
-      Object.keys(JSON.parse(readFileSync(join(dir, "devices.json"), "utf8")).devices[0]),
-    ).toEqual(["id", "kind", "name", "pairedAt", "user", "onThisMac", "keyPin"]);
-
-    // A later hello that says only a chip keeps the system it said before.
-    const again = pairingAt(dir, clock).pairing;
-    expect(again.list()[0]).toMatchObject({ system: "linux", chip: "x64" });
-    again.noteSystem(id, { chip: "arm64" });
-    expect(pairingAt(dir, clock).pairing.list()[0]).toMatchObject({
+    expect(pairing.list().find((device) => device.id === id)).toMatchObject({
+      id,
       system: "linux",
-      chip: "arm64",
+      chip: "x64",
     });
+    expect(statSync(join(dir, "systems.json")).mode & 0o777).toBe(0o600);
+    // The legacy reader sees unchanged records without platform-specific fields.
+    const legacyRead = listSchema.parse(
+      JSON.parse(readFileSync(join(dir, "devices.json"), "utf8")),
+    );
+    expect(legacyRead.devices.map(({ id: deviceId }) => deviceId)).toEqual(
+      expect.arrayContaining([id, ios.grant.deviceId, android.grant.deviceId]),
+    );
+    expect(legacyRead.devices).toHaveLength(3);
+    expect(legacyRead.devices.every((device) => !("system" in device))).toBe(true);
+
+    // The current reader restores a mixed device set from the separate system records.
+    const again = pairingAt(dir, clock).pairing;
+    expect(again.list()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id, system: "linux", chip: "x64" }),
+        expect.objectContaining({ id: ios.grant.deviceId, system: "ios" }),
+        expect.objectContaining({ id: android.grant.deviceId, system: "android" }),
+      ]),
+    );
+    again.noteSystem(id, { chip: "arm64" });
+    expect(pairingAt(dir, clock).pairing.list()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id, system: "linux", chip: "arm64" }),
+        expect.objectContaining({ id: ios.grant.deviceId, system: "ios" }),
+        expect.objectContaining({ id: android.grant.deviceId, system: "android" }),
+      ]),
+    );
     again.remove(id);
+    again.remove(ios.grant.deviceId);
+    again.remove(android.grant.deviceId);
     expect(JSON.parse(readFileSync(join(dir, "systems.json"), "utf8")).devices).toEqual({});
     expect(problems).toEqual([]);
   });
 
-  // INF-4774's plan (captain's Approve and build): a phone's push registration
-  // is kept beside its device entry, forgotten when the phone is removed,
-  // and travels with the list across a restart.
-  it("keeps where a phone's cards are pushed beside its entry, only for a phone, and forgets it with the entry", () => {
+  // INF-4774's plan: an iOS device's push registration follows its device through restarts.
+  // INA-7 A4 keeps the Apple-specific contract separate from Android pairings.
+  it("keeps where an iOS device's cards are pushed beside its entry, only for iOS, and forgets it with the entry", () => {
     const { pairing, dir, clock, problems } = pairingAt();
     const phone = pairing.claim(
       {
@@ -1091,7 +1169,16 @@ describe("device pairing", () => {
       shown(createKeyIdentity("Phone")),
     );
     const mac = claimWith(pairing, pairing.invite({ kind: "mac" }).link, "mac", "Laptop");
-    if (!phone.ok || !mac.ok) throw new Error("both join");
+    const android = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "mac" }).link).code,
+        kind: "mac",
+        name: "Android phone",
+        system: "android",
+      },
+      shown(createKeyIdentity("Android phone")),
+    );
+    if (!phone.ok || !mac.ok || !android.ok) throw new Error("all devices join");
     const registration = {
       token: "5f3c8e1a9b2d4c6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e",
       environment: "production" as const,
@@ -1104,7 +1191,10 @@ describe("device pairing", () => {
     expect(pairing.pushTargets()).toEqual([{ deviceId: phone.grant.deviceId, registration }]);
     expect(statSync(join(dir, "pushes.json")).mode & 0o777).toBe(0o600);
     expect(() => pairing.setPush(mac.grant.deviceId, registration)).toThrow(
-      "Only a paired phone has its cards pushed.",
+      "Only a paired iOS device has its cards pushed.",
+    );
+    expect(() => pairing.setPush(android.grant.deviceId, registration)).toThrow(
+      "Only a paired iOS device has its cards pushed.",
     );
     expect(() => pairing.setPush("not-on-the-list", registration)).toThrow();
 

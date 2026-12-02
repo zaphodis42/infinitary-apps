@@ -87,7 +87,7 @@ export type DeviceNoun = "computer" | "phone";
  * every computer is a computer, as is a device that never said its system.
  */
 export function deviceNoun(device: { system?: DeviceSystem | undefined }): DeviceNoun {
-  return device.system === "ios" ? "phone" : "computer";
+  return device.system === "ios" || device.system === "android" ? "phone" : "computer";
 }
 
 /**
@@ -145,6 +145,7 @@ export const SYSTEM_WORDS: Record<DeviceSystem, string> = {
   linux: "Linux",
   windows: "Windows",
   ios: "iOS",
+  android: "Android", // i18n-exempt: Android is the platform's product name in every language.
 };
 
 /**

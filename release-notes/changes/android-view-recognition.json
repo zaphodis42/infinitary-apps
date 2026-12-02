@@ -1,0 +1,9 @@
+{
+  "entries": [],
+  "exclusions": [
+    {
+      "id": "android-view-recognition",
+      "reason": "Internal paired-device contract recognition; no Android client can use it yet, so no person sees a changed result in this release."
+    }
+  ]
+}

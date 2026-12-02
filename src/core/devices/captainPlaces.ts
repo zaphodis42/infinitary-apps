@@ -113,6 +113,6 @@ export class CaptainPlaces implements CaptainPlaceReads {
       return this.options.homeName ? `${this.options.homeName}, ${HOME.the}` : HOME.the;
     const device = devices.find((each) => each.id === view);
     if (!device) return undefined;
-    return device.system === "ios" ? `${device.name}, a phone` : device.name;
+    return isPhone(device) ? `${device.name}, a phone` : device.name;
   }
 }

@@ -153,7 +153,9 @@ export async function readPlacementFacts(
   const platform = thisDeviceSystem();
   return {
     // A phone is no computer that runs work.
-    ...(platform.system && platform.system !== "ios" ? { system: platform.system } : {}),
+    ...(platform.system && platform.system !== "ios" && platform.system !== "android"
+      ? { system: platform.system }
+      : {}),
     ...(platform.chip ? { chip: platform.chip } : {}),
     physicalComputerId: (await identity) ?? null,
     // A copy, so a check that answers after the read ended changes nothing.

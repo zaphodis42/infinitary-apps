@@ -52,7 +52,7 @@ export function resolvePlacementRequirements(input: {
   const systems = intersect<WorkSystem>(
     project?.systems,
     task?.systems,
-    home.system && home.system !== "ios" ? [home.system] : [],
+    home.system && home.system !== "ios" && home.system !== "android" ? [home.system] : [],
   );
   const chips = intersect(project?.chips, task?.chips, home.chip ? [home.chip] : []);
   const requestedProfile = task?.profile ?? project?.profile ?? "standard";

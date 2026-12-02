@@ -1,6 +1,6 @@
 import { homeHearsWhileReading } from "@shared/contractFeatures";
 import { HOME } from "@shared/deviceNames";
-import { CORE_INVOKE_CHANNELS, invokeContract, PROTOCOL_VERSION } from "@shared/ipc";
+import { CORE_INVOKE_CHANNELS, invokeContract, PROTOCOL_VERSION, VIEW_FLOOR } from "@shared/ipc";
 import { describe, expect, it } from "vitest";
 import { connectClient } from "../../../tests/helpers/connectionClient";
 import { changed, home } from "../../../tests/helpers/connectionHome";
@@ -220,6 +220,96 @@ describe("the home's connection", () => {
     );
     await expect(phone.invoke("inf:cards:close", ["card-1"])).rejects.toThrow("malformed request");
     expect(at.asked.map((ask) => ask.channel)).toEqual(["inf:cards:close"]);
+  });
+
+  // INA-7 A4: Android keeps view authority through the desktop's normal caller and reach gates.
+  it("recognizes a current Android view and refuses worker and home requests", async () => {
+    const at = await home();
+    const grant = await at.join("view");
+    const android = await connectClient(grant, {
+      protocolVersion: PROTOCOL_VERSION,
+      viewFloor: VIEW_FLOOR,
+      system: { system: "android" },
+    });
+
+    expect(android.welcome.access).toBe("full");
+    expect(await android.invoke("inf:app:healthcheck", [])).toMatchObject({
+      capabilities: ["connection"],
+    });
+    await expect(android.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
+      "malformed request",
+    );
+    await expect(android.invoke("inf:work:progress", [])).rejects.toThrow(
+      "asked only by a computer that runs work",
+    );
+    await expect(android.invoke("inf:presence:get", [])).rejects.toThrow(
+      `answered only on ${HOME.the}`,
+    );
+    expect(at.asked.map((ask) => ask.channel)).toEqual(["inf:app:healthcheck", "inf:cards:close"]);
+    expect(at.asked.map((ask) => ask.actor)).toEqual([
+      { kind: "captain", view: grant.deviceId, viewVersion: PROTOCOL_VERSION },
+      { kind: "captain", view: grant.deviceId, viewVersion: PROTOCOL_VERSION },
+    ]);
+  });
+
+  // INA-7 A4: a host below Android's view floor must not forward an incompatible mutation.
+  it("keeps Android requests read-only on a host below the phone's view floor", async () => {
+    const at = await home({ protocolVersion: `${VIEW_FLOOR - 1}.0.0`, viewFloor: VIEW_FLOOR - 1 });
+    const grant = await at.join("view");
+    const android = await connectClient(grant, {
+      protocolVersion: PROTOCOL_VERSION,
+      viewFloor: VIEW_FLOOR,
+      system: { system: "android" },
+    });
+
+    expect(android.welcome.access).toBe("read");
+    expect(await android.invoke("inf:app:healthcheck", [])).toMatchObject({
+      capabilities: ["connection"],
+    });
+    await expect(android.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
+      `only reads from a home on ${VIEW_FLOOR - 1}.0.0 until it is updated`,
+    );
+    expect(at.asked.map((ask) => ask.channel)).toEqual(["inf:app:healthcheck"]);
+  });
+
+  // INA-7 A4: adding Android must not widen or narrow an existing iOS pairing's compatibility window.
+  it("keeps an existing iOS pairing's reads and writes inside its protocol window only", async () => {
+    const at = await home({ protocolVersion: PROTOCOL_VERSION, viewFloor: VIEW_FLOOR });
+    const grant = await at.join("view");
+    const currentMajor = Number(PROTOCOL_VERSION.split(".")[0]);
+
+    for (const major of [VIEW_FLOOR, currentMajor]) {
+      const ios = await connectClient(grant, {
+        protocolVersion: `${major}.0.0`,
+        system: { system: "ios" },
+      });
+      expect(ios.welcome.access).toBe("full");
+      expect(await ios.invoke("inf:app:healthcheck", [])).toMatchObject({
+        capabilities: ["connection"],
+      });
+      await expect(ios.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
+        "malformed request",
+      );
+    }
+
+    const outside = await connectClient(grant, {
+      protocolVersion: `${VIEW_FLOOR - 1}.0.0`,
+      system: { system: "ios" },
+    });
+    expect(outside.welcome.access).toBe("read");
+    expect(await outside.invoke("inf:app:healthcheck", [])).toMatchObject({
+      capabilities: ["connection"],
+    });
+    await expect(outside.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
+      `only reads from a home on ${PROTOCOL_VERSION} until it is updated`,
+    );
+    expect(at.asked.map((ask) => ask.channel)).toEqual([
+      "inf:app:healthcheck",
+      "inf:cards:close",
+      "inf:app:healthcheck",
+      "inf:cards:close",
+      "inf:app:healthcheck",
+    ]);
   });
 
   // INF-7970's plan, part 1 (docs/secrets.md, "From a window on another computer"): Settings ->
