@@ -1,0 +1,9 @@
+{
+  "entries": [],
+  "exclusions": [
+    {
+      "id": "android-parity-baseline",
+      "reason": "This change documents the internal source baseline and acceptance ledger for proposed Android work; it does not change behavior people using the app can see."
+    }
+  ]
+}
