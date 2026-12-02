@@ -16,11 +16,12 @@
 "accountsAntigravityModelUnconfirmed" = "Antigravity n’a pas confirmé le modèle Gemini, donc Infinitary ne lui a envoyé aucun travail.";
 "accountsAntigravityNoGemini" = "Antigravity ne propose aucun modèle Gemini avec cette connexion.";
 "accountsAntigravityNoModel" = "Antigravity n’a proposé aucun modèle à choisir.";
+"accountsAntigravityNoOneShot" = "Antigravity fait tourner les équipiers et le second, pas les questions ponctuelles de l’app.";
 "accountsAntigravityNoReader" = "Antigravity ne peut pas exécuter un équipier qui lit des données extérieures, car ses outils ne peuvent pas être limités à la lecture.";
 "accountsAntigravityNoTools" = "L’Antigravity de %1$@ ne peut pas atteindre les outils d’Infinitary. Mettez à jour Antigravity, puis relancez la tâche.";
 "accountsAntigravityNotGemini" = "Infinitary n’utilise Antigravity qu’avec des modèles Gemini, et %1$@ n’en est pas un.";
 "accountsAntigravityNotNow" = "Pas maintenant";
-"accountsAntigravityOnlyCrew" = "Pour l’instant, Antigravity ne fait tourner que des équipiers.";
+"accountsAntigravitySeatNotIsolated" = "L’Antigravity de %1$@ a proposé à votre second des outils qu’Infinitary ne lui a pas donnés, alors Infinitary a arrêté le tour. Mettez à jour Antigravity, puis réessayez.";
 "accountsAntigravitySignInGo" = "Se connecter avec Google";
 "accountsAntigravitySignedOut" = "Antigravity n’est pas connecté sur %1$@. Connectez-vous à Antigravity, puis relancez la tâche.";
 "accountsAntigravitySpent" = "Google a mis fin au tour, car le quota de votre forfait pour Antigravity est épuisé.";
@@ -991,7 +992,9 @@
 "composerHintFeedback" = "%1$@ : signalez un problème ou une idée au créateur d’Infinitary";
 "composerHintReplaces" = "remplace ·";
 "composerHintSendsAsNew" = "envoie comme nouveau";
+"composerPicturesBudget" = "Un message porte jusqu’à %1$@ Mo d’images au total.";
 "composerReplacesLast" = "Remplace votre dernier message";
+"composerTooLargeForHome" = "Ce message est trop long pour partir d’un coup vers l’autre ordinateur. Joignez-y moins d’images ou des fichiers plus courts, ou mettez à jour Infinitary là-bas.";
 "composerTooLongShorten" = "Trop long pour être envoyé. Raccourcissez-le d’abord.";
 "composerWordsOnly" = "Seuls des mots peuvent partir tant qu’Infinitary n’est pas mis à jour. Retirez les images et les fichiers pour envoyer ceci.";
 "crewAPart" = "Une partie";
@@ -3028,6 +3031,7 @@
 "refuseCloseTheOpenDialogFirst" = "Fermez d’abord la boîte de dialogue ouverte";
 "refuseCommandSearchIsOpen" = "La recherche de commandes est ouverte";
 "refuseDevicesOn" = "Appareils est sur %1$@";
+"refuseEachNewCardWasAlreadyShown" = "Chaque nouvelle carte a déjà été affichée";
 "refuseEveryProjectIsShown" = "Tous les projets sont affichés";
 "refuseInfinitaryCouldNotConfirmHowThisCopy" = "Infinitary n’a pas pu confirmer comment cette copie a été installée";
 "refuseNoCardIsShown" = "Aucune carte n’est affichée";

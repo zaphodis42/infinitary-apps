@@ -16,11 +16,12 @@
 "accountsAntigravityModelUnconfirmed" = "Antigravity hat das Gemini-Modell nicht bestätigt, deshalb hat Infinitary ihm keine Arbeit geschickt.";
 "accountsAntigravityNoGemini" = "Antigravity bietet mit dieser Anmeldung kein Gemini-Modell an.";
 "accountsAntigravityNoModel" = "Antigravity hat kein Modell zur Auswahl angeboten.";
+"accountsAntigravityNoOneShot" = "Antigravity führt Crewmitglieder und den ersten Offizier aus, aber nicht die einzelnen Fragen der App.";
 "accountsAntigravityNoReader" = "Antigravity kann kein Crewmitglied ausführen, das Daten von außen liest, weil sich seine Werkzeuge nicht aufs Lesen beschränken lassen.";
 "accountsAntigravityNoTools" = "Antigravity auf %1$@ erreicht die Werkzeuge von Infinitary nicht. Aktualisiere Antigravity und starte die Aufgabe dann neu.";
 "accountsAntigravityNotGemini" = "Infinitary nutzt Antigravity nur mit Gemini-Modellen, und %1$@ ist keins.";
 "accountsAntigravityNotNow" = "Nicht jetzt";
-"accountsAntigravityOnlyCrew" = "Antigravity führt bisher nur Crewmitglieder aus.";
+"accountsAntigravitySeatNotIsolated" = "Antigravity auf %1$@ hat deinem ersten Offizier Werkzeuge angeboten, die Infinitary ihm nicht gegeben hat, deshalb hat Infinitary den Durchgang beendet. Aktualisiere Antigravity und versuche es dann erneut.";
 "accountsAntigravitySignInGo" = "Mit Google anmelden";
 "accountsAntigravitySignedOut" = "Antigravity ist auf %1$@ nicht angemeldet. Melde dich bei Antigravity an und starte die Aufgabe dann neu.";
 "accountsAntigravitySpent" = "Google hat den Durchgang beendet, weil das Kontingent deines Tarifs für Antigravity aufgebraucht ist.";
@@ -991,7 +992,9 @@
 "composerHintFeedback" = "%1$@: dem Macher von Infinitary ein Problem oder eine Idee mitteilen";
 "composerHintReplaces" = "ersetzt ·";
 "composerHintSendsAsNew" = "sendet als neue";
+"composerPicturesBudget" = "Eine Nachricht nimmt Bilder bis zu %1$@ MB zusammen auf.";
 "composerReplacesLast" = "Ersetzt deine letzte Nachricht";
+"composerTooLargeForHome" = "Diese Nachricht ist zu lang, um sie auf einmal an den anderen Computer zu senden. Sende weniger Bilder oder kürzere Dateien mit, oder aktualisiere Infinitary dort.";
 "composerTooLongShorten" = "Zu lang zum Senden. Kürze es zuerst.";
 "composerWordsOnly" = "Bis Infinitary aktualisiert ist, können nur Worte gesendet werden. Entferne die Bilder und Dateien, um dies zu senden.";
 "crewAPart" = "Ein Teil";
@@ -3028,6 +3031,7 @@
 "refuseCloseTheOpenDialogFirst" = "Schließ zuerst den offenen Dialog";
 "refuseCommandSearchIsOpen" = "Die Befehlssuche ist offen";
 "refuseDevicesOn" = "Geräte ist auf %1$@";
+"refuseEachNewCardWasAlreadyShown" = "Jede neue Karte wurde schon gezeigt";
 "refuseEveryProjectIsShown" = "Alle Projekte werden angezeigt";
 "refuseInfinitaryCouldNotConfirmHowThisCopy" = "Infinitary konnte nicht bestätigen, wie diese Kopie installiert wurde";
 "refuseNoCardIsShown" = "Es wird keine Karte angezeigt";

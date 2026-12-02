@@ -16,11 +16,12 @@
 "accountsAntigravityModelUnconfirmed" = "O Antigravity não confirmou o modelo Gemini, então o Infinitary não enviou trabalho a ele.";
 "accountsAntigravityNoGemini" = "O Antigravity não oferece nenhum modelo Gemini com este login.";
 "accountsAntigravityNoModel" = "O Antigravity não ofereceu nenhum modelo para escolher.";
+"accountsAntigravityNoOneShot" = "O Antigravity executa os tripulantes e o imediato, não as perguntas avulsas do app.";
 "accountsAntigravityNoReader" = "O Antigravity não pode executar um tripulante que lê dados de fora, porque as ferramentas dele não podem ficar limitadas à leitura.";
 "accountsAntigravityNoTools" = "O Antigravity em %1$@ não consegue acessar as ferramentas do Infinitary. Atualize o Antigravity e inicie a tarefa de novo.";
 "accountsAntigravityNotGemini" = "O Infinitary usa o Antigravity só com modelos Gemini, e %1$@ não é um deles.";
 "accountsAntigravityNotNow" = "Agora não";
-"accountsAntigravityOnlyCrew" = "Por enquanto, o Antigravity só executa tripulantes.";
+"accountsAntigravitySeatNotIsolated" = "O Antigravity em %1$@ ofereceu ao seu imediato ferramentas que o Infinitary não deu a ele, então o Infinitary parou o turno. Atualize o Antigravity e tente de novo.";
 "accountsAntigravitySignInGo" = "Fazer login com o Google";
 "accountsAntigravitySignedOut" = "O Antigravity não tem login feito em %1$@. Faça login no Antigravity e inicie a tarefa de novo.";
 "accountsAntigravitySpent" = "O Google encerrou o turno porque a cota do seu plano para o Antigravity acabou.";
@@ -991,7 +992,9 @@
 "composerHintFeedback" = "%1$@: conte ao criador do Infinitary um problema ou uma ideia";
 "composerHintReplaces" = "substitui ·";
 "composerHintSendsAsNew" = "envia como nova";
+"composerPicturesBudget" = "Uma mensagem leva até %1$@ MB de imagens no total.";
 "composerReplacesLast" = "Substitui sua última mensagem";
+"composerTooLargeForHome" = "Esta mensagem é longa demais para ir de uma vez ao outro computador. Envie menos imagens ou arquivos mais curtos com ela, ou atualize o Infinitary lá.";
 "composerTooLongShorten" = "Longo demais para enviar. Encurte primeiro.";
 "composerWordsOnly" = "Só palavras podem ir até o Infinitary ser atualizado. Remova as imagens e os arquivos para enviar isto.";
 "crewAPart" = "Uma parte";
@@ -3028,6 +3031,7 @@
 "refuseCloseTheOpenDialogFirst" = "Feche primeiro a caixa de diálogo aberta";
 "refuseCommandSearchIsOpen" = "A busca de comandos está aberta";
 "refuseDevicesOn" = "Dispositivos está em %1$@";
+"refuseEachNewCardWasAlreadyShown" = "Cada cartão novo já foi mostrado";
 "refuseEveryProjectIsShown" = "Todos os projetos estão sendo mostrados";
 "refuseInfinitaryCouldNotConfirmHowThisCopy" = "O Infinitary não conseguiu confirmar como esta cópia foi instalada";
 "refuseNoCardIsShown" = "Nenhum cartão está sendo mostrado";

@@ -21,11 +21,12 @@ public enum PhoneMessages {
     public static func `accountsAntigravityModelUnconfirmed`() -> String { PhoneWords.format("accountsAntigravityModelUnconfirmed", []) }
     public static func `accountsAntigravityNoGemini`() -> String { PhoneWords.format("accountsAntigravityNoGemini", []) }
     public static func `accountsAntigravityNoModel`() -> String { PhoneWords.format("accountsAntigravityNoModel", []) }
+    public static func `accountsAntigravityNoOneShot`() -> String { PhoneWords.format("accountsAntigravityNoOneShot", []) }
     public static func `accountsAntigravityNoReader`() -> String { PhoneWords.format("accountsAntigravityNoReader", []) }
     public static func `accountsAntigravityNoTools`(`here`: String) -> String { PhoneWords.format("accountsAntigravityNoTools", [`here`]) }
     public static func `accountsAntigravityNotGemini`(`model`: String) -> String { PhoneWords.format("accountsAntigravityNotGemini", [`model`]) }
     public static func `accountsAntigravityNotNow`() -> String { PhoneWords.format("accountsAntigravityNotNow", []) }
-    public static func `accountsAntigravityOnlyCrew`() -> String { PhoneWords.format("accountsAntigravityOnlyCrew", []) }
+    public static func `accountsAntigravitySeatNotIsolated`(`here`: String) -> String { PhoneWords.format("accountsAntigravitySeatNotIsolated", [`here`]) }
     public static func `accountsAntigravitySignInGo`() -> String { PhoneWords.format("accountsAntigravitySignInGo", []) }
     public static func `accountsAntigravitySignedOut`(`here`: String) -> String { PhoneWords.format("accountsAntigravitySignedOut", [`here`]) }
     public static func `accountsAntigravitySpent`() -> String { PhoneWords.format("accountsAntigravitySpent", []) }
@@ -1043,7 +1044,9 @@ public enum PhoneMessages {
     public static func `composerHintReplaces`() -> String { PhoneWords.format("composerHintReplaces", []) }
     public static func `composerHintSendsAsNew`() -> String { PhoneWords.format("composerHintSendsAsNew", []) }
     public static func `composerLines`(`count`: Int) -> String { PhoneWords.format("composerLines", [`count`]) }
+    public static func `composerPicturesBudget`(`max`: String) -> String { PhoneWords.format("composerPicturesBudget", [`max`]) }
     public static func `composerReplacesLast`() -> String { PhoneWords.format("composerReplacesLast", []) }
+    public static func `composerTooLargeForHome`() -> String { PhoneWords.format("composerTooLargeForHome", []) }
     public static func `composerTooLongShorten`() -> String { PhoneWords.format("composerTooLongShorten", []) }
     public static func `composerWordsOnly`() -> String { PhoneWords.format("composerWordsOnly", []) }
     public static func `crewAPart`() -> String { PhoneWords.format("crewAPart", []) }
@@ -1096,6 +1099,7 @@ public enum PhoneMessages {
     public static func `crewmatePicture`() -> String { PhoneWords.format("crewmatePicture", []) }
     public static func `crewmatePictureLarger`() -> String { PhoneWords.format("crewmatePictureLarger", []) }
     public static func `crewmatePictureSmaller`() -> String { PhoneWords.format("crewmatePictureSmaller", []) }
+    public static func `crewmatePicturesMissing`(`count`: Int, `crewmate`: String) -> String { PhoneWords.format("crewmatePicturesMissing", [`count`, `crewmate`]) }
     public static func `crewmatePlaceholderIdle`() -> String { PhoneWords.format("crewmatePlaceholderIdle", []) }
     public static func `crewmatePlaceholderWorking`() -> String { PhoneWords.format("crewmatePlaceholderWorking", []) }
     public static func `crewmatePlan`() -> String { PhoneWords.format("crewmatePlan", []) }
@@ -3173,6 +3177,7 @@ public enum PhoneMessages {
     public static func `refuseCloseTheOpenDialogFirst`() -> String { PhoneWords.format("refuseCloseTheOpenDialogFirst", []) }
     public static func `refuseCommandSearchIsOpen`() -> String { PhoneWords.format("refuseCommandSearchIsOpen", []) }
     public static func `refuseDevicesOn`(`home`: String) -> String { PhoneWords.format("refuseDevicesOn", [`home`]) }
+    public static func `refuseEachNewCardWasAlreadyShown`() -> String { PhoneWords.format("refuseEachNewCardWasAlreadyShown", []) }
     public static func `refuseEveryProjectIsShown`() -> String { PhoneWords.format("refuseEveryProjectIsShown", []) }
     public static func `refuseInfinitaryCouldNotConfirmHowThisCopy`() -> String { PhoneWords.format("refuseInfinitaryCouldNotConfirmHowThisCopy", []) }
     public static func `refuseNoCardIsShown`() -> String { PhoneWords.format("refuseNoCardIsShown", []) }
@@ -5479,11 +5484,12 @@ extension PhoneWords {
         "accountsAntigravityModelUnconfirmed": [],
         "accountsAntigravityNoGemini": [],
         "accountsAntigravityNoModel": [],
+        "accountsAntigravityNoOneShot": [],
         "accountsAntigravityNoReader": [],
         "accountsAntigravityNoTools": ["here"],
         "accountsAntigravityNotGemini": ["model"],
         "accountsAntigravityNotNow": [],
-        "accountsAntigravityOnlyCrew": [],
+        "accountsAntigravitySeatNotIsolated": ["here"],
         "accountsAntigravitySignInGo": [],
         "accountsAntigravitySignedOut": ["here"],
         "accountsAntigravitySpent": [],
@@ -6501,7 +6507,9 @@ extension PhoneWords {
         "composerHintReplaces": [],
         "composerHintSendsAsNew": [],
         "composerLines": ["count"],
+        "composerPicturesBudget": ["max"],
         "composerReplacesLast": [],
+        "composerTooLargeForHome": [],
         "composerTooLongShorten": [],
         "composerWordsOnly": [],
         "crewAPart": [],
@@ -6554,6 +6562,7 @@ extension PhoneWords {
         "crewmatePicture": [],
         "crewmatePictureLarger": [],
         "crewmatePictureSmaller": [],
+        "crewmatePicturesMissing": ["count", "crewmate"],
         "crewmatePlaceholderIdle": [],
         "crewmatePlaceholderWorking": [],
         "crewmatePlan": [],
@@ -8631,6 +8640,7 @@ extension PhoneWords {
         "refuseCloseTheOpenDialogFirst": [],
         "refuseCommandSearchIsOpen": [],
         "refuseDevicesOn": ["home"],
+        "refuseEachNewCardWasAlreadyShown": [],
         "refuseEveryProjectIsShown": [],
         "refuseInfinitaryCouldNotConfirmHowThisCopy": [],
         "refuseNoCardIsShown": [],
@@ -10969,6 +10979,7 @@ extension PhoneWords {
         "crewmateCut": "count",
         "crewmateEarlier": "count",
         "crewmateMoreLines": "count",
+        "crewmatePicturesMissing": "count",
         "devicesCarryStayed": "count",
         "devicesHomeLeftNothing": "count",
         "devicesHomeLeftRunning": "count",

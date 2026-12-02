@@ -14934,15 +14934,15 @@ ${events}` : prompt;
     },
     {
       // Google's own installed Antigravity program, in its mode for other
-      // apps, on the person's own sign-in (INF-3776, INF-7957): crewmates
-      // only, and the sign-in says what Google's terms and FAQ say before it
-      // starts.
+      // apps, on the person's own sign-in (INF-3776, INF-7957): crewmates and
+      // the first mate's seat, and the sign-in says what Google's terms and
+      // FAQ say before it starts.
       id: ANTIGRAVITY_PROVIDER_ID,
       name: "Antigravity",
       // i18n-exempt: a product's own name
       tier: "subscription",
       backend: "antigravity",
-      roles: ["crewmate"],
+      roles: ["firstmate", "crewmate"],
       signInWarning: ANTIGRAVITY_SIGN_IN_WARNING
     },
     {
@@ -16247,6 +16247,12 @@ ${events}` : prompt;
        * change), so Settings → General offers that row (docs/reset.md).
        */
       homeResets: literal(true).optional(),
+      /**
+       * The first mate takes a whole set of pictures in one message (the
+       * `message-picture-sets` contract change), so a message from this Mac may
+       * carry more than four (docs/composer.md, "Paste and limits").
+       */
+      pictureSets: literal(true).optional(),
       heardAt: number().int().nonnegative().nullable(),
       caughtUp: number().int().nonnegative(),
       /**
@@ -16432,7 +16438,9 @@ ${events}` : prompt;
      * Milliseconds since the run joined the line, read on the computer that owns
      * the line from its own saved join time, so no two computers' clocks are compared.
      */
-    ageMs: number().int().nonnegative().optional()
+    ageMs: number().int().nonnegative().optional(),
+    /** Time since admission, absent when a running hold has no recorded admission time. */
+    runningMs: number().int().nonnegative().optional()
   });
   const loadSnapshotSchema = object({ runs: array(loadRunSchema) });
   const computerLoadReadingSchema = loadSnapshotSchema.extend({

@@ -16,11 +16,12 @@
 "accountsAntigravityModelUnconfirmed" = "Antigravity 沒有確認 Gemini 模型，所以 Infinitary 沒有傳送任何工作給它。";
 "accountsAntigravityNoGemini" = "此登入下 Antigravity 不提供任何 Gemini 模型。";
 "accountsAntigravityNoModel" = "Antigravity 沒有提供可選的模型。";
+"accountsAntigravityNoOneShot" = "Antigravity 執行船員和大副，不執行 App 的單次提問。";
 "accountsAntigravityNoReader" = "Antigravity 無法執行讀取外部資料的船員，因為它的工具無法限制為唯讀。";
 "accountsAntigravityNoTools" = "%1$@ 上的 Antigravity 無法存取 Infinitary 的工具。請更新 Antigravity，然後重新開始任務。";
 "accountsAntigravityNotGemini" = "Infinitary 只用 Gemini 模型執行 Antigravity，而 %1$@ 不是 Gemini 模型。";
 "accountsAntigravityNotNow" = "暫不";
-"accountsAntigravityOnlyCrew" = "目前 Antigravity 只執行船員。";
+"accountsAntigravitySeatNotIsolated" = "%1$@ 上的 Antigravity 向你的大副提供了 Infinitary 沒有給它的工具，所以 Infinitary 停止了這一輪。請更新 Antigravity，然後再試一次。";
 "accountsAntigravitySignInGo" = "使用 Google 登入";
 "accountsAntigravitySignedOut" = "%1$@ 上尚未登入 Antigravity。請登入 Antigravity，然後重新開始任務。";
 "accountsAntigravitySpent" = "你的方案中 Antigravity 的額度已用完，Google 結束了這一輪。";
@@ -991,7 +992,9 @@
 "composerHintFeedback" = "%1$@：向 Infinitary 的開發者回報問題或提出想法";
 "composerHintReplaces" = "取代 ·";
 "composerHintSendsAsNew" = "作為新訊息送出";
+"composerPicturesBudget" = "一則訊息的圖片合計最多 %1$@ MB。";
 "composerReplacesLast" = "取代你的上一則訊息";
+"composerTooLargeForHome" = "這則訊息太長，無法一次傳送到另一台電腦。請少附一些圖片或縮短檔案，或者更新那邊的 Infinitary。";
 "composerTooLongShorten" = "太長了，無法傳送。請先縮短。";
 "composerWordsOnly" = "在 Infinitary 更新之前只能傳送文字。請移除圖片和檔案後再傳送。";
 "crewAPart" = "一個部分";
@@ -3028,6 +3031,7 @@
 "refuseCloseTheOpenDialogFirst" = "請先關閉開啟中的對話框";
 "refuseCommandSearchIsOpen" = "指令搜尋已開啟";
 "refuseDevicesOn" = "裝置在 %1$@ 上";
+"refuseEachNewCardWasAlreadyShown" = "每張新卡片都已顯示過";
 "refuseEveryProjectIsShown" = "所有專案都已顯示";
 "refuseInfinitaryCouldNotConfirmHowThisCopy" = "Infinitary 無法確認這份程式的安裝方式";
 "refuseNoCardIsShown" = "目前沒有顯示卡片";

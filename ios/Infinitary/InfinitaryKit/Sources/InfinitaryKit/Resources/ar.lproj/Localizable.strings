@@ -16,11 +16,12 @@
 "accountsAntigravityModelUnconfirmed" = "لم يؤكد Antigravity نموذج Gemini، لذلك لم يرسل إليه Infinitary أي عمل.";
 "accountsAntigravityNoGemini" = "لا يقدّم Antigravity أي نموذج Gemini مع تسجيل الدخول هذا.";
 "accountsAntigravityNoModel" = "لم يقدّم Antigravity أي نموذج للاختيار.";
+"accountsAntigravityNoOneShot" = "يشغّل Antigravity أفراد الطاقم ونائب القبطان، لا أسئلة التطبيق المنفردة.";
 "accountsAntigravityNoReader" = "لا يستطيع Antigravity تشغيل فرد طاقم يقرأ بيانات من الخارج، لأن أدواته لا يمكن قصرها على القراءة.";
 "accountsAntigravityNoTools" = "لا يستطيع Antigravity على %1$@ الوصول إلى أدوات Infinitary. حدّث Antigravity، ثم ابدأ المهمة من جديد.";
 "accountsAntigravityNotGemini" = "يشغّل Infinitary ‏Antigravity على نماذج Gemini فقط، و%1$@ ليس منها.";
 "accountsAntigravityNotNow" = "ليس الآن";
-"accountsAntigravityOnlyCrew" = "يشغّل Antigravity أفراد الطاقم فقط حتى الآن.";
+"accountsAntigravitySeatNotIsolated" = "قدّم Antigravity على %1$@ لنائب القبطان أدوات لم يعطه إياها Infinitary، لذلك أوقف Infinitary الدور. حدّث Antigravity ثم حاول مرة أخرى.";
 "accountsAntigravitySignInGo" = "سجّل الدخول باستخدام Google";
 "accountsAntigravitySignedOut" = "لم يُسجَّل الدخول إلى Antigravity على %1$@. سجّل الدخول إلى Antigravity، ثم ابدأ المهمة من جديد.";
 "accountsAntigravitySpent" = "أنهت Google الدور لأن حصة خطتك في Antigravity قد نفدت.";
@@ -991,7 +992,9 @@
 "composerHintFeedback" = "%1$@: أخبر صانع Infinitary بمشكلة أو فكرة";
 "composerHintReplaces" = "يستبدل ·";
 "composerHintSendsAsNew" = "يرسل كرسالة جديدة";
+"composerPicturesBudget" = "تحمل الرسالة حتى %1$@ ميغابايت من الصور معًا.";
 "composerReplacesLast" = "تحل محل آخر رسالة لك";
+"composerTooLargeForHome" = "هذه الرسالة أطول من أن تُرسل إلى الحاسوب الآخر دفعة واحدة. أرسل معها صورًا أقل أو ملفات أقصر، أو حدّث Infinitary هناك.";
 "composerTooLongShorten" = "النص أطول من أن يُرسل. اختصره أولًا.";
 "composerWordsOnly" = "يمكن إرسال الكلمات فقط حتى يتم تحديث Infinitary. أزل الصور والملفات لإرسال هذه الرسالة.";
 "crewAPart" = "جزء";
@@ -3028,6 +3031,7 @@
 "refuseCloseTheOpenDialogFirst" = "أغلق مربع الحوار المفتوح أولًا";
 "refuseCommandSearchIsOpen" = "البحث في الأوامر مفتوح";
 "refuseDevicesOn" = "الأجهزة على %1$@";
+"refuseEachNewCardWasAlreadyShown" = "سبق عرض كل بطاقة جديدة";
 "refuseEveryProjectIsShown" = "كل المشاريع معروضة";
 "refuseInfinitaryCouldNotConfirmHowThisCopy" = "تعذّر على Infinitary التأكد من طريقة تثبيت هذه النسخة";
 "refuseNoCardIsShown" = "لا توجد بطاقة معروضة";
