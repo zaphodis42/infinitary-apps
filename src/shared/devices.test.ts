@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  approvesSecretUses,
   buildPairingLink,
   deviceControls,
   deviceJoinedLine,
@@ -162,6 +163,15 @@ describe("the words for a device", () => {
     expect([deviceControls("work"), deviceRunsWork("work")]).toEqual([false, true]);
     expect(deviceMayBe("mac", "view") && deviceMayBe("mac", "work")).toBe(true);
     expect(deviceMayBe("view", "work") || deviceMayBe("work", "view")).toBe(false);
+  });
+
+  it("keeps Secrets approvals on iOS phones and controlling Macs, not Android views", () => {
+    expect(approvesSecretUses({ kind: "view", system: "ios" })).toBe(true);
+    expect(approvesSecretUses({ kind: "view", system: "android" })).toBe(false);
+    expect(approvesSecretUses({ kind: "work", system: "ios" })).toBe(false);
+    expect(approvesSecretUses({ kind: "mac", system: "macos" })).toBe(true);
+    expect(approvesSecretUses({ kind: "view", system: "macos" })).toBe(true);
+    expect(approvesSecretUses({ kind: "work", system: "macos" })).toBe(false);
   });
 
   it("says what Remove stops and what it did", () => {

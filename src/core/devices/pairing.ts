@@ -48,6 +48,7 @@ import {
 } from "../connection/addresses";
 import type { PairedDevice, PairedDevices, PairOutcome } from "../connection/connection";
 import type { ResetRemoval } from "../reset/removals";
+import { DeviceSystems } from "./deviceSystems";
 import { readHomeNumber, writeHomeNumber } from "./homeNumber";
 import {
   HOST_TRUST_FILE,
@@ -99,13 +100,10 @@ import {
   SSH_FILE,
   type SshCleanup,
   type SshRecord,
-  SYSTEMS_FILE,
-  type SystemRecord,
   seenFileSchema,
   sourceAllowedFileSchema,
   type sshCleanupSchema,
   sshFileSchema,
-  systemsFileSchema,
   TAKE_OVER_FILE,
   takeOverIdSchema,
   WHEN_BACK_FILE,
@@ -214,10 +212,7 @@ export class DevicePairing implements PairedDevices {
   private copyTargets: () => string[][] = () => [];
   /** Where each computer that keeps a copy listens for the other copies; none until copies are kept. */
   private copyListens: () => { deviceId: string; listens: string[] }[] = () => [];
-  /** What each device said it is in its hello. */
-  private systems = new Map<string, SystemRecord>();
-  /** That could not be read this run: it is never written over, so nothing in it is lost. */
-  private systemsUnreadable = false;
+  private readonly systems: DeviceSystems;
   private readonly phonePushRecords: PairingPushRecords;
   /** null when the saved list cannot be read: then nobody is admitted and nothing is written. */
   private unreadable: string | null = null;
@@ -243,6 +238,11 @@ export class DevicePairing implements PairedDevices {
     this.joinsFromAnotherMac = options.joinsFromAnotherMac ?? false;
     this.leaveWithWork = options.leaveWithWork ?? (() => false);
     this.lookAtFirewall = options.firewall ?? null;
+    this.systems = new DeviceSystems(
+      this.dir,
+      (text) => this.onProblem(text),
+      (file, value) => this.writeFile(file, value),
+    );
     this.phonePushRecords = new PairingPushRecords(
       this.dir,
       () => this.now(),
@@ -662,7 +662,7 @@ export class DevicePairing implements PairedDevices {
       this.saveSshRecords();
     }
     if (this.reachedAt.delete(deviceId)) this.saveReached();
-    if (this.systems.delete(deviceId) && !this.systemsUnreadable) this.saveSystems();
+    this.systems.remove(deviceId);
     this.phonePushRecords.remove(deviceId);
     this.changed();
     return view;
@@ -799,23 +799,12 @@ export class DevicePairing implements PairedDevices {
       automaticStartup?: import("@shared/devices").AutomaticStartup;
     },
   ): boolean {
-    if (this.unreadable || this.systemsUnreadable) return false;
-    if (!this.entries.some((entry) => entry.id === deviceId)) return false;
-    const kept = this.systems.get(deviceId);
-    const next: SystemRecord = { ...kept, ...said };
-    if (
-      kept?.system === next.system &&
-      kept?.chip === next.chip &&
-      kept?.automaticStartup === next.automaticStartup
-    )
-      return false;
-    this.systems.set(deviceId, next);
-    try {
-      this.saveSystems();
-    } catch (error) {
-      this.onProblem(`could not keep what a device is: ${(error as Error).message}`);
-    }
-    return true;
+    return this.systems.note(
+      deviceId,
+      said,
+      this.entries.some((entry) => entry.id === deviceId),
+      Boolean(this.unreadable),
+    );
   }
 
   /** When the device was last in reach, if this Mac ever saw it. */
@@ -1570,16 +1559,6 @@ export class DevicePairing implements PairedDevices {
     } catch {
       this.onProblem("Which devices to remove once they are back cannot be read.");
     }
-    try {
-      const path = join(this.dir, SYSTEMS_FILE);
-      if (existsSync(path))
-        this.systems = new Map(
-          Object.entries(systemsFileSchema.parse(JSON.parse(readFileSync(path, "utf8"))).devices),
-        );
-    } catch {
-      this.systemsUnreadable = true;
-      this.onProblem("What each device is cannot be read; Devices names each one a computer.");
-    }
     this.phonePushRecords.load();
   }
 
@@ -1740,10 +1719,6 @@ export class DevicePairing implements PairedDevices {
       version: 1,
       devices: Object.fromEntries(this.failedUpdates),
     });
-  }
-
-  private saveSystems(): void {
-    this.writeFile(SYSTEMS_FILE, { version: 1, devices: Object.fromEntries(this.systems) });
   }
 
   private saveReached(): void {

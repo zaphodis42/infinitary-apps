@@ -82,8 +82,9 @@ The minor stays where it is until the next major: major 10 keeps 10.1, the last 
 The published file and the phone's generated file carry the version, so they change it only with a major too.
 
 A computer that runs work is answered every request only on the home's own major (`PROTOCOL_MAJORS_BEHIND`, 0), because the home updates it over the connection from the same release.
-A view - a phone, or a computer with Infinitary open that controls the home - updates on its own schedule, a phone through TestFlight or App Review, so it is answered every request from the home's view floor (`VIEW_FLOOR`, `src/shared/ipc.ts`) up to the home's major.
+A view - an iOS or Android phone, or a computer with Infinitary open that controls the home - updates on its own schedule, so it is answered every request from the home's view floor (`VIEW_FLOOR`, `src/shared/ipc.ts`) up to the home's major.
 A newer view says its own floor in its hello (`viewFloor`), and is answered every request on an older home whose major that floor reaches.
+An iOS phone keeps its established compatibility behavior when its hello has no floor; Android uses the current protocol and view-floor rules.
 A computer viewing from before the floor says none and reads closed lists strictly, so it is answered as a computer that runs work is; a phone from before it reads those lists as text and is measured against the floor all the same.
 A client outside its window is answered its reads (`effect: "read"`) and sent every push, and each change (`effect: "change"`) is refused, as the result's error, until the older side is updated.
 A view outside its window is still answered the few changes `READ_ONLY_ASKS` lists (`src/shared/contractFeatures.ts`), each in a shape no major changes: a plain-text message to the first mate, `inf:converse` with one string, so the captain keeps talking to the first mate across a version split (`messages-while-reading`).
@@ -117,6 +118,7 @@ A packaged app's build lists the folder once and bakes the list in (`electron.vi
 The home keeps what a computer listed beside that computer's version (`WorkDeviceVersion.changes`), and a computer keeps what its home listed (`HomeLinkState.homeChanges`).
 A feature names its change once with `contractChange`, which refuses a name no file has when its module loads, and asks `listsChange` of the other side's list.
 A side that listed nothing, such as one built before changes had names, has no change, so it gets no feature that waits for one.
+The `android-system` change lets older strict device readers receive Android records without the `system` field in list and mutation replies, live pushes and replayed pushes.
 The published file does not list the names, since no client written against it needs them.
 
 ## Features that wait for a number
@@ -251,9 +253,9 @@ The hello and the welcome carry the optional `spellings`, the channel-name spell
 A side that lists none reads only `fm` and is written Firstmate 3000's names, and the update, download and progress orders keep one name in every spelling (`FROZEN_CHANNELS`).
 The published file names channels in `inf:`, except those frozen orders, and a client written against it says it reads `inf`, as `scripts/contract-client.ts` does.
 
-The pair request (`POST /pair`, `docs/devices.md`, "Joining") takes an optional `system`, and a phone that says `ios` joins as a view whichever link it used.
+The pair request (`POST /pair`, `docs/devices.md`, "Joining") takes an optional `system`, and a phone that says `ios` or `android` joins as a view whichever link it used.
 A phone always sends it, since a first join can read no version: the welcome comes after pairing and `/pair` exposes none.
-A phone reads a `malformed` answer to its pair request as a Mac that needs updating, and says so.
+An older home refuses Android's system value; the iOS app reads a `malformed` answer to its pair request as a Mac that needs updating, and says so.
 
 A pairing link may carry optional `also` addresses, and a device its optional `reachedOn`.
 Where devices find this computer (`inf:devices:addresses`) may carry its optional network `name` and an optional `firewall`, a Linux home's firewall that may keep its devices out, or `windowsFirewall`, a Windows home's (`docs/devices.md`, "A home's firewall").

@@ -139,6 +139,7 @@ export const reachedFileSchema = z.strictObject({
  * a list an older app reads is still the list it knows.
  */
 export const SYSTEMS_FILE = "systems.json";
+export const ANDROID_SYSTEMS_FILE = "android-systems.json";
 export const systemRecordSchema = z.strictObject({
   automaticStartup: automaticStartupSchema.optional(),
   system: deviceSystemSchema.optional(),
@@ -148,6 +149,10 @@ export type SystemRecord = z.infer<typeof systemRecordSchema>;
 export const systemsFileSchema = z.strictObject({
   version: z.literal(1),
   devices: z.record(z.string(), systemRecordSchema),
+});
+export const androidSystemsFileSchema = z.strictObject({
+  version: z.literal(1),
+  devices: z.record(z.string(), systemRecordSchema.extend({ system: z.literal("android") })),
 });
 
 // What the list keeps of a device: never what the home reads of it live.

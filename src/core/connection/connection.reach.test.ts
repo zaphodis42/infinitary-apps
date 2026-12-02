@@ -1,9 +1,19 @@
+import { pairRequestSchema } from "@shared/connection";
 import { homeHearsWhileReading } from "@shared/contractFeatures";
 import { HOME } from "@shared/deviceNames";
-import { CORE_INVOKE_CHANNELS, invokeContract, PROTOCOL_VERSION, VIEW_FLOOR } from "@shared/ipc";
+import {
+  CORE_INVOKE_CHANNELS,
+  HOME_CAPABILITIES,
+  invokeContract,
+  PROTOCOL_VERSION,
+  VIEW_FLOOR,
+} from "@shared/ipc";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { connectClient } from "../../../tests/helpers/connectionClient";
 import { changed, home } from "../../../tests/helpers/connectionHome";
+import { claimLink } from "../devices/dial";
+import type { CoreDispatch } from "../dispatcher";
 
 /** The connection's reach checks: which requests a view may ask, by what its hello says and by version, against a stand-in core. */
 describe("the home's connection", () => {
@@ -223,9 +233,30 @@ describe("the home's connection", () => {
   });
 
   // INA-7 A4: Android keeps view authority through the desktop's normal caller and reach gates.
-  it("recognizes a current Android view and refuses worker and home requests", async () => {
-    const at = await home();
-    const grant = await at.join("view");
+  it("recognizes Android phone requests and refuses worker and home requests", async () => {
+    const forwarded: { channel: string; args: unknown; actor: unknown }[] = [];
+    const at = await home({
+      dispatch: (async (channel, args, actor) => {
+        forwarded.push({ channel, args, actor });
+        if (channel === "inf:app:healthcheck")
+          return {
+            ok: true,
+            version: "9.9.9",
+            platform: "test-os",
+            protocolVersion: PROTOCOL_VERSION,
+            capabilities: [...HOME_CAPABILITIES],
+          };
+        if (channel === "inf:settings:sharing:phone") return null;
+        throw new Error("malformed request");
+      }) as CoreDispatch,
+    });
+    const { link } = at.pairing.invite({ kind: "view", at: at.at });
+    await at.connection.settled();
+    const grant = await claimLink(link, {
+      kind: "view",
+      name: "Android phone",
+      system: "android",
+    });
     const android = await connectClient(grant, {
       protocolVersion: PROTOCOL_VERSION,
       viewFloor: VIEW_FLOOR,
@@ -239,17 +270,49 @@ describe("the home's connection", () => {
     await expect(android.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
       "malformed request",
     );
+    expect(
+      await android.invoke("inf:settings:sharing:phone", [
+        { name: "ios_launch", data: { device: "iphone" }, version: "0.1.0", at: 1 },
+      ]),
+    ).toBeNull();
     await expect(android.invoke("inf:work:progress", [])).rejects.toThrow(
       "asked only by a computer that runs work",
     );
     await expect(android.invoke("inf:presence:get", [])).rejects.toThrow(
       `answered only on ${HOME.the}`,
     );
-    expect(at.asked.map((ask) => ask.channel)).toEqual(["inf:app:healthcheck", "inf:cards:close"]);
-    expect(at.asked.map((ask) => ask.actor)).toEqual([
+    expect(forwarded.map((ask) => ask.channel)).toEqual([
+      "inf:app:healthcheck",
+      "inf:cards:close",
+      "inf:settings:sharing:phone",
+    ]);
+    expect(forwarded.map((ask) => ask.actor)).toEqual([
+      { kind: "captain", view: grant.deviceId, viewVersion: PROTOCOL_VERSION },
       { kind: "captain", view: grant.deviceId, viewVersion: PROTOCOL_VERSION },
       { kind: "captain", view: grant.deviceId, viewVersion: PROTOCOL_VERSION },
     ]);
+  });
+
+  // INA-7 A4: old pairing and hello decoders reject Android instead of misclassifying it.
+  it("keeps Android outside the pre-A4 pairing and hello system enums", () => {
+    const oldSystem = z.enum(["macos", "linux", "windows", "ios"]);
+    const oldPairRequest = pairRequestSchema.extend({ system: oldSystem.optional() });
+    const oldHello = z.object({
+      t: z.literal("hello"),
+      protocolVersion: z.string(),
+      system: oldSystem.optional(),
+    });
+    expect(() =>
+      oldPairRequest.parse({
+        code: "0".repeat(64),
+        kind: "view",
+        name: "Android phone",
+        system: "android",
+      }),
+    ).toThrow();
+    expect(() =>
+      oldHello.parse({ t: "hello", protocolVersion: PROTOCOL_VERSION, system: "android" }),
+    ).toThrow();
   });
 
   // INA-7 A4: a host below Android's view floor must not forward an incompatible mutation.

@@ -5,16 +5,31 @@ import type { NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
 import { CONNECTION_PORT, type DeviceUser } from "@shared/connection";
 import {
+  automaticStartupSchema,
+  deviceChipSchema,
   deviceRunsWork,
   grantRoutes,
   PAIRING_LINK_ALSO_MAX,
   parsePairingLink,
 } from "@shared/devices";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { createKeyIdentity, type KeyIdentity } from "./identity";
 import { DevicePairing, type DevicePairingOptions } from "./pairing";
-import { listSchema } from "./pairingRecords";
+import { ANDROID_SYSTEMS_FILE, listSchema, SYSTEMS_FILE } from "./pairingRecords";
+
+const legacySystemsFileSchema = z.strictObject({
+  version: z.literal(1),
+  devices: z.record(
+    z.string(),
+    z.strictObject({
+      automaticStartup: automaticStartupSchema.optional(),
+      system: z.enum(["macos", "linux", "windows", "ios"]).optional(),
+      chip: deviceChipSchema.optional(),
+    }),
+  ),
+});
 
 /**
  * Pairing on its own (docs/devices.md): links, the claim, the list on disk
@@ -1130,6 +1145,18 @@ describe("device pairing", () => {
     );
     expect(legacyRead.devices).toHaveLength(3);
     expect(legacyRead.devices.every((device) => !("system" in device))).toBe(true);
+
+    const legacySystems = legacySystemsFileSchema.parse(
+      JSON.parse(readFileSync(join(dir, SYSTEMS_FILE), "utf8")),
+    );
+    expect(legacySystems.devices).toMatchObject({
+      [id]: { system: "linux", chip: "x64" },
+      [ios.grant.deviceId]: { system: "ios" },
+    });
+    expect(legacySystems.devices).not.toHaveProperty(android.grant.deviceId);
+    expect(JSON.parse(readFileSync(join(dir, ANDROID_SYSTEMS_FILE), "utf8"))).toMatchObject({
+      devices: { [android.grant.deviceId]: { system: "android" } },
+    });
 
     // The current reader restores a mixed device set from the separate system records.
     const again = pairingAt(dir, clock).pairing;
