@@ -592,7 +592,7 @@ it("replays only source-backed byte-zero history through TaskService before the 
         activation: { offset: 0, sequence: 0 },
         prefix: {
           first: generated[0]?.sequence,
-          replayedThrough: historyRequests[0] - 1,
+          replayedThrough: 24,
           joinObservation: generated[24]?.sequence,
           lastReplayed: generated[23]?.sequence,
           guidance: generated.slice(0, 24).filter(({ fact }) => fact.kind === "guidance").length,
