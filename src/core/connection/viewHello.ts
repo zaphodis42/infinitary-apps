@@ -6,6 +6,7 @@ import {
   AMBIENT_OWN_STYLES_UNCAPPED,
   AMBIENT_PAUSE,
   AMBIENT_STYLE,
+  ANDROID_SYSTEM,
   COLOR_THEME,
   COMPUTER_RESTARTING,
   COMPUTER_UPDATING,
@@ -105,6 +106,8 @@ export function unreadLook(hello: ViewHello): string[] {
     ...(listsChange(hello.changes, WORK_UPDATE_SAVING) ? [] : ["updateWork"]),
     // A computer's update its save's limit let go, which an older view's strict device list cannot read.
     ...(listsChange(hello.changes, UPDATE_LET_GO_CHANGE) ? [] : ["updateLetGo"]),
+    // An Android system value, which an older view's strict device list cannot read.
+    ...(listsChange(hello.changes, ANDROID_SYSTEM) ? [] : ["android-system"]),
     // A device's update, which an older view's strict device list cannot read.
     ...(listsChange(hello.changes, COMPUTER_UPDATING) ? [] : ["updating"]),
     // A device's restart, which an older view's strict device list cannot read.

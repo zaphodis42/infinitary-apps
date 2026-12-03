@@ -44,6 +44,9 @@ export const COMPUTER_RESTARTING = contractChange("computer-restarting");
 /** The answers and push of where devices find a home, which an older desktop reads strictly. */
 const ADDRESS_CHANNELS = new Set(["inf:devices:addresses", "inf:devices:address:set"]);
 
+/** Older device readers reject Android's system value. */
+export const ANDROID_SYSTEM = contractChange("android-system");
+
 /** A view that can edit a local MCP command reads the row’s capability flag. */
 export const MCP_COMMAND_EDIT = contractChange("mcp-command-edit");
 
@@ -272,7 +275,10 @@ export function lookFor(channel: string, value: unknown, unread: readonly string
             ...(unread.includes("updateLetGo") ? ["continues"] : []),
           ]
         : [];
-    const drop = (device: unknown) => without(device, [...fields, ...asked]);
+    const drop = (device: unknown) => {
+      const stripped = without(device, [...fields, ...asked]);
+      return unread.includes("android-system") ? withoutAndroidSystems(stripped) : stripped;
+    };
     return Array.isArray(value) ? value.map(drop) : drop(value);
   }
   if (channel === "inf:plugins:personal:list" || channel === "inf:plugins:personal") {
@@ -307,9 +313,22 @@ function panelsWithoutSettingsRead(value: object): unknown {
   };
 }
 
+function withoutAndroidSystems(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutAndroidSystems);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([key, child]) => !(key === "system" && child === "android"))
+      .map(([key, child]) => [key, withoutAndroidSystems(child)]),
+  );
+}
+
 /** A device list's answer or push, or a device's, holding a field the view cannot read. */
 function devicesRead(channel: string, unread: readonly string[]): boolean {
-  return channel.startsWith("inf:devices") && DEVICE_FIELDS.some((field) => unread.includes(field));
+  return (
+    channel.startsWith("inf:devices") &&
+    (DEVICE_FIELDS.some((field) => unread.includes(field)) || unread.includes("android-system"))
+  );
 }
 
 function integrationRowsRead(channel: string, unread: readonly string[]): boolean {

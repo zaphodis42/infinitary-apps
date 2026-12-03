@@ -139,6 +139,23 @@ export const reachedFileSchema = z.strictObject({
  * a list an older app reads is still the list it knows.
  */
 export const SYSTEMS_FILE = "systems.json";
+export const ANDROID_SYSTEMS_FILE = "android-systems.json";
+/** Android identity stays outside the strict legacy device-list and systems schemas. */
+export const ANDROID_PAIRINGS_FILE = "android-pairings.json";
+/** Independent authority copy; Android display metadata can be absent or unreadable. */
+export const ANDROID_PAIRING_AUTHORITY_FILE = "android-pairing-authority.json";
+export const androidPairingIdentitySchema = z.strictObject({
+  keyPin: z.string().regex(KEY_TEXT_PATTERN),
+});
+export const androidPairingsFileSchema = z.strictObject({
+  version: z.literal(1),
+  devices: z.record(z.string(), androidPairingIdentitySchema),
+});
+export const androidPairingAuthorityFileSchema = z.strictObject({
+  version: z.literal(1),
+  devices: z.record(z.string(), androidPairingIdentitySchema),
+});
+export type AndroidPairingIdentity = z.infer<typeof androidPairingIdentitySchema>;
 export const systemRecordSchema = z.strictObject({
   automaticStartup: automaticStartupSchema.optional(),
   system: deviceSystemSchema.optional(),
@@ -148,6 +165,10 @@ export type SystemRecord = z.infer<typeof systemRecordSchema>;
 export const systemsFileSchema = z.strictObject({
   version: z.literal(1),
   devices: z.record(z.string(), systemRecordSchema),
+});
+export const androidSystemsFileSchema = z.strictObject({
+  version: z.literal(1),
+  devices: z.record(z.string(), systemRecordSchema.extend({ system: z.literal("android") })),
 });
 
 // What the list keeps of a device: never what the home reads of it live.

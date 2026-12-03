@@ -251,14 +251,33 @@ describe("a phone's cards reach it sealed through the push relay", () => {
   const pushesFile = () =>
     JSON.parse(readFileSync(join(userDataDir, "devices", "pushes.json"), "utf8")).devices;
 
+  // INA-7 A4 keeps Apple push registration on existing iOS pairings only.
   it("seals each new card for the phone that asked, only while the switch is on and the window is not in front", async () => {
     const { link } = await core.dispatch("inf:devices:invite", [{ kind: "mac", at }]);
     await connection.settled();
     const grant = await claimLink(link, { ...AT_FIRST_LAUNCH, name: "iPhone" });
     const phone = await connectClient(grant, { system: { system: "ios" } });
+    const androidGrant = await claimLink(
+      (await core.dispatch("inf:devices:invite", [{ kind: "mac", at }])).link,
+      { ...AT_FIRST_LAUNCH, name: "Android phone", system: "android" },
+    );
+    expect(
+      core.services.devices.list().find((device) => device.id === androidGrant.deviceId),
+    ).toMatchObject({
+      kind: "view",
+      system: "android",
+    });
+    const android = await connectClient(androidGrant, { system: { system: "ios" } });
     const pushes = registration();
 
-    // Only the phone itself hands it: not this computer's window, not a Mac.
+    // Only an iOS phone can hand over this Apple-specific registration.
+    await expect(android.invoke("inf:devices:push", [pushes])).rejects.toThrow(
+      "Only a paired iOS device has its cards pushed.",
+    );
+    expect(
+      core.services.devices.list().find((device) => device.id === androidGrant.deviceId),
+    ).toMatchObject({ kind: "view", system: "android" });
+    // The existing iOS pairing still hands it: not this computer's window or a Mac.
     await expect(core.dispatch("inf:devices:push", [pushes])).rejects.toThrow(
       "handed only by that paired phone",
     );
@@ -268,7 +287,7 @@ describe("a phone's cards reach it sealed through the push relay", () => {
     );
     const mac = await connectClient(macGrant, { system: { system: "macos", chip: "arm64" } });
     await expect(mac.invoke("inf:devices:push", [pushes])).rejects.toThrow(
-      "Only a paired phone has its cards pushed.",
+      "Only a paired iOS device has its cards pushed.",
     );
     expect(await phone.invoke("inf:devices:push", [pushes])).toEqual({ kept: true });
     expect(Object.keys(pushesFile())).toEqual([grant.deviceId]);
@@ -314,6 +333,7 @@ describe("a phone's cards reach it sealed through the push relay", () => {
     expect(opened(pushes.key, posted[1] ?? "").card.cardId).toBe("card-after");
 
     await mac.close();
+    await android.close();
     await phone.close();
     // Leaves no phone on the list for the next test.
     await core.dispatch("inf:devices:remove", [grant.deviceId]);

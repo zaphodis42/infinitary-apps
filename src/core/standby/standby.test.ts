@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -9,7 +9,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
+import { parsePairingLink } from "@shared/devices";
 import { HOME_MOVE_MANIFEST } from "@shared/homeMove";
 import {
   STANDBY_APPLY_ORDER,
@@ -19,10 +21,20 @@ import {
 } from "@shared/standby";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  MIXED_PAIRED_DEVICES,
+  seedMixedPairedDevices,
+} from "../../../tests/helpers/pairedDeviceRecords";
 import { recordDigest } from "../../../tests/helpers/recordDigest";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { DeviceOutOfReachError } from "../connection/connection";
-import { createKeyIdentity } from "../devices/identity";
+import { createKeyIdentity, type KeyIdentity } from "../devices/identity";
+import { DevicePairing } from "../devices/pairing";
+import {
+  ANDROID_PAIRING_AUTHORITY_FILE,
+  ANDROID_PAIRINGS_FILE,
+  ANDROID_SYSTEMS_FILE,
+} from "../devices/pairingRecords";
 import { openDatabase } from "../storage/db";
 import { seedTask } from "../tasks/seedTask";
 import { TaskService } from "../tasks/taskService";
@@ -40,6 +52,16 @@ import {
 } from "./takeOver";
 import { readWal } from "./wal";
 import { TAKE_OVER_WORDS } from "./words";
+
+function presented(identity: KeyIdentity): IncomingMessage {
+  return {
+    headers: {},
+    socket: {
+      remoteAddress: "192.168.1.30",
+      getPeerX509Certificate: () => new X509Certificate(identity.cert),
+    },
+  } as unknown as IncomingMessage;
+}
 
 /**
  * Keeping a copy of the record on other computers (INF-4207 piece 7;
@@ -206,8 +228,9 @@ const copyOf = (there: Computer) => join(there.workDir, STANDBY_DIR, STANDBY_COP
 vi.setConfig({ testTimeout: 20_000 });
 
 describe("keeping a copy on other computers", () => {
-  it("two copies take a full copy, then each change in order, and every file compares equal after a quiet moment", async () => {
+  it("two copies keep mixed phone systems in a full copy, then each change in order", async () => {
     const at = home();
+    seedMixedPairedDevices(join(at.userData, "devices"));
     const one = computer("one");
     const two = computer("two");
     const { s, state } = stream(at, [one, two]);
@@ -220,6 +243,19 @@ describe("keeping a copy on other computers", () => {
     );
     expect(s.named()).toEqual(["one", "two"]);
     expect(recordDigest(copyOf(one))).toEqual(recordDigest(at.userData));
+    const copiedPairing = new DevicePairing({
+      dir: join(copyOf(one), "devices"),
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    try {
+      expect(copiedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual(
+        MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
+      );
+    } finally {
+      copiedPairing.dispose();
+    }
 
     for (let index = 0; index < 20; index++)
       seedTask(at.tasks, { id: `task-${index}`, title: `Task ${index}`, status: "queued" });
@@ -606,9 +642,11 @@ describe("taking over from a copy", () => {
     after.close();
   });
 
-  // Intent: the plan's "home dies" journey, on the copy's side: the captain's ask, and nothing without it.
+  // Intent: INA-7 A4 keeps the Android pairing record through incremental standby sync and home takeover.
   it("a copy lays its record out as a move's files with the next home number once asked, and refuses while the home answers", async () => {
     const at = home();
+    seedMixedPairedDevices(join(at.userData, "devices"));
+    rmSync(join(at.userData, "devices", ANDROID_SYSTEMS_FILE));
     const one = computer("one");
     const two = computer("two");
     const { s, state } = stream(at, [one, two], {
@@ -623,6 +661,72 @@ describe("taking over from a copy", () => {
       () => state("one")?.state === "in-sync" && state("two")?.state === "in-sync",
       "in sync",
     );
+    const sourcePairing = new DevicePairing({
+      dir: join(at.userData, "devices"),
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    let incrementalAndroidId = "";
+    let incrementalAndroidKeyPin = "";
+    try {
+      const identity = createKeyIdentity("Android phone");
+      const invitation = sourcePairing.invite({ kind: "view" });
+      const claimed = sourcePairing.claim(
+        {
+          code: parsePairingLink(invitation.link).code,
+          kind: "view",
+          name: "Android phone",
+          system: "android",
+        },
+        presented(identity),
+      );
+      if (!claimed.ok) throw new Error("The incremental Android pairing must be saved first.");
+      incrementalAndroidId = claimed.grant.deviceId;
+      incrementalAndroidKeyPin = identity.pin;
+    } finally {
+      sourcePairing.dispose();
+    }
+    await s.rescan();
+    s.flush();
+    await s.settled();
+    const identityFiles = [
+      ANDROID_SYSTEMS_FILE,
+      ANDROID_PAIRINGS_FILE,
+      ANDROID_PAIRING_AUTHORITY_FILE,
+    ];
+    const sourceAndroidRecords = new Map(
+      identityFiles.map((file) => [file, readFileSync(join(at.userData, "devices", file), "utf8")]),
+    );
+    const copyHasAndroidRecords = (copy: Computer) =>
+      identityFiles.every((file) => {
+        const path = join(copyOf(copy), "devices", file);
+        return existsSync(path) && readFileSync(path, "utf8") === sourceAndroidRecords.get(file);
+      });
+    await until(
+      () =>
+        state("one")?.state === "in-sync" &&
+        state("two")?.state === "in-sync" &&
+        copyHasAndroidRecords(one) &&
+        copyHasAndroidRecords(two),
+      "incremental Android identity records",
+    );
+    expect(one.asks.filter((ask) => ask === STANDBY_FULL_ORDER)).toHaveLength(1);
+    expect(one.asks).toContain(STANDBY_APPLY_ORDER);
+    const copiedPairing = new DevicePairing({
+      dir: join(copyOf(one), "devices"),
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    try {
+      expect(copiedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual([
+        ...MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
+        { id: incrementalAndroidId, kind: "view", system: "android" },
+      ]);
+    } finally {
+      copiedPairing.dispose();
+    }
     seedTask(at.tasks, { id: "last", title: "The last change before it died", status: "queued" });
     await s.settled();
     await until(() => existsSync(join(one.workDir, STANDBY_DIR, "home.json")), "told the home");
@@ -673,6 +777,26 @@ describe("taking over from a copy", () => {
     const manifest = JSON.parse(readFileSync(join(files, HOME_MOVE_MANIFEST), "utf8"));
     expect(manifest.projects).toEqual(facts(at).projects);
     expect(manifest.name).toBe("MacBook Pro");
+    for (const file of [ANDROID_PAIRINGS_FILE, ANDROID_PAIRING_AUTHORITY_FILE]) {
+      const promoted = JSON.parse(readFileSync(join(files, "devices", file), "utf8"));
+      expect(promoted.devices[incrementalAndroidId]).toEqual({
+        keyPin: incrementalAndroidKeyPin,
+      });
+    }
+    const promotedPairing = new DevicePairing({
+      dir: join(files, "devices"),
+      onProblem: () => {},
+      interfaces: () => ({}),
+      ownUid: 501,
+    });
+    try {
+      expect(promotedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual([
+        ...MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
+        { id: incrementalAndroidId, kind: "view", system: "android" },
+      ]);
+    } finally {
+      promotedPairing.dispose();
+    }
     // The copy itself stays as it was.
     expect(existsSync(join(copyOf(one), "devices", "take-over.json"))).toBe(false);
   });

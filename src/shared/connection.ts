@@ -178,8 +178,8 @@ export const pairRequestSchema = z.strictObject({
   window: z.literal(true).optional(),
   /**
    * The system the device runs (docs/devices.md, "What a device is").
-   * A phone (`ios`) joins as a `view` whichever link it used, so it is never
-   * a computer that runs work (docs/devices.md, "Joining").
+   * A phone (`ios` or `android`) joins as a `view` using a Mac or view
+   * invitation, never one for work (docs/devices.md, "Joining").
    */
   system: deviceSystemSchema.optional(),
 });

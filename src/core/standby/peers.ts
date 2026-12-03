@@ -37,8 +37,19 @@ import {
 } from "@shared/standbyPhone";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
+import {
+  androidPairingIdentityFromRecords,
+  type IdentitySourceState,
+} from "../devices/deviceSystems";
 import { type DeviceKey, type DialOptions, homeSocketUrl, pinnedAny } from "../devices/dial";
 import { peerPin, writePrivate } from "../devices/identity";
+import {
+  ANDROID_PAIRING_AUTHORITY_FILE,
+  ANDROID_PAIRINGS_FILE,
+  type AndroidPairingIdentity,
+  androidPairingAuthorityFileSchema,
+  androidPairingsFileSchema,
+} from "../devices/pairingRecords";
 import { hashFile } from "../homeMove/record";
 import { CopyAccess } from "./copyAccess";
 import { readStandbyState, STANDBY_COPY, STANDBY_DIR } from "./keeper";
@@ -494,10 +505,7 @@ export class StandbyPeers {
     });
   }
 
-  /**
-   * Whether the copy's record lists a phone with this key's pin: a device
-   * on the list whose hello said `ios` (`devices/systems.json`).
-   */
+  /** A copy admits only a saved iOS pairing, never an Android identity mislabeled in systems.json. */
   private listsPhone(pin: string | null): boolean {
     if (!pin) return false;
     try {
@@ -507,8 +515,48 @@ export class StandbyPeers {
       const systems = systemsSchema.parse(
         JSON.parse(readFileSync(this.recordFile("devices/systems.json"), "utf8")),
       );
+      const androidPairingsPath = this.recordFile(`devices/${ANDROID_PAIRINGS_FILE}`);
+      const androidAuthorityPath = this.recordFile(`devices/${ANDROID_PAIRING_AUTHORITY_FILE}`);
+      let androidPairingsState: IdentitySourceState = "missing";
+      let androidAuthorityState: IdentitySourceState = "missing";
+      let androidPairings = new Map<string, AndroidPairingIdentity>();
+      let androidAuthority = new Map<string, AndroidPairingIdentity>();
+      try {
+        androidPairings = new Map(
+          Object.entries(
+            androidPairingsFileSchema.parse(JSON.parse(readFileSync(androidPairingsPath, "utf8")))
+              .devices,
+          ),
+        );
+        androidPairingsState = "readable";
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") androidPairingsState = "unreadable";
+      }
+      try {
+        androidAuthority = new Map(
+          Object.entries(
+            androidPairingAuthorityFileSchema.parse(
+              JSON.parse(readFileSync(androidAuthorityPath, "utf8")),
+            ).devices,
+          ),
+        );
+        androidAuthorityState = "readable";
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+          androidAuthorityState = "unreadable";
+      }
       return listed.devices.some(
-        (device) => device.keyPin === pin && systems.devices[device.id]?.system === "ios",
+        (device) =>
+          device.keyPin === pin &&
+          systems.devices[device.id]?.system === "ios" &&
+          androidPairingIdentityFromRecords(
+            device.id,
+            device.keyPin,
+            androidPairings,
+            androidAuthority,
+            androidPairingsState,
+            androidAuthorityState,
+          ) === false,
       );
     } catch {
       return false;

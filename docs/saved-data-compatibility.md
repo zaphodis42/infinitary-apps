@@ -446,9 +446,17 @@ An older build refuses the profile, because its migration history names a migrat
 
 ## What each device is
 
-The home keeps what each device said it is in its hello - its system and chip - in `devices/systems.json`, a file of its own beside the device list (`docs/devices.md`, "The saved list").
-The list itself keeps its shape, so an older build reads it as before and never reads the new file.
-A `systems.json` this build cannot read is left as it is, and every device reads as a computer until it can.
+The home keeps non-Android system and chip metadata in `devices/systems.json`, a file of its own beside the device list (`docs/devices.md`, "The saved list").
+It keeps Android display metadata in `devices/android-systems.json` and Android identity in the independent, key-bound files `devices/android-pairings.json` and `devices/android-pairing-authority.json`.
+The device list itself keeps its shape, so an older build reads it as before and never reads the new files.
+A `systems.json` this build cannot read is left as it is; non-Android devices read as computers, while saved Android pairings retain their view-only identity.
+Both key-bound identity files are written before an Android grant; a matching record without a conflict in either file preserves view-only authority, independently of display metadata.
+A missing identity file is not a readable empty record.
+A matching record without conflict preserves Android, and a successfully read file with no matching row establishes a non-Android identity even when its sibling is unavailable.
+When one identity file is missing and the other unreadable, authority is unknown and admission fails closed; two absent sidecars are the older pre-A4 state, and conflicting key records also leave authority unknown.
+Display metadata and unshipped formats never establish Android authority, and `android-systems.json` never decides admission.
+A legacy iPhone with no system record can recover on authenticated reconnect when the key-bound identity decision establishes that it is not Android; optional Android display metadata cannot deny that view.
+A saved Android identity always overrides a report.
 The format revision therefore stays at 1.
 
 ## Where a phone's cards are pushed

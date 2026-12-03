@@ -1,0 +1,10 @@
+{
+  "entries": [],
+  "exclusions": [
+    {
+      "id": "android-pairing-test-isolation",
+      "reason": "Test-runner configuration only: isolates the Android pairing persistence test's filesystem fault so it reaches the intended write boundary. Nothing in the shipped app changes.",
+      "covers": ["bf971d580f77f4f653c011ee70616639322c142b"]
+    }
+  ]
+}

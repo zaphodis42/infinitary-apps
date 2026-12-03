@@ -23,7 +23,7 @@ import { deviceWorkSetupSchema } from "./workSetup";
  * this Firstmate while Firstmate is open there and can run work; `work`
  * runs work only - another macOS user on this Mac, or another Mac added
  * before a Mac could do both; `view` only controls - a Mac that joined with
- * a link before then, or a second app on this Mac. A device keeps its kind
+ * a link before then, a second app on this Mac, or a phone. A device keeps its kind
  * until it is added again.
  */
 export const deviceKindSchema = z.enum(["mac", "work", "view"]);
@@ -64,15 +64,20 @@ export function deviceMayBe(kind: DeviceKind, role: DeviceRole): boolean {
 /**
  * What system a device runs (docs/devices.md, "What a device is"): the
  * device's own word, said in each hello and kept beside its kind, never a
- * kind of its own. A phone is a view whose system is `ios`. The words a
+ * kind of its own. A phone is a view whose system is `ios` or `android`. The words a
  * person reads name the device by it (`src/shared/deviceNames.ts`); a
  * device that never said one is a computer.
  */
-export const deviceSystemSchema = z.enum(["macos", "linux", "windows", "ios"]);
+export const deviceSystemSchema = z.enum(["macos", "linux", "windows", "ios", "android"]);
 export type DeviceSystem = z.infer<typeof deviceSystemSchema>;
 
-/** Whether a device is a phone: its system is `ios` (docs/devices.md, "What a device is"). */
+/** Whether a device is a phone, rather than a computer (docs/devices.md, "What a device is"). */
 export function isPhone(device: { system?: DeviceSystem | undefined }): boolean {
+  return device.system === "ios" || device.system === "android";
+}
+
+/** The existing registration and relay contract is Apple-specific; Android push support is separate work. */
+export function isIosPhone(device: { system?: DeviceSystem | undefined }): boolean {
   return device.system === "ios";
 }
 
@@ -83,7 +88,7 @@ export function isPhone(device: { system?: DeviceSystem | undefined }): boolean 
  * PC may, and so may a device that never said its system.
  */
 export function systemRunsWork(system: DeviceSystem | undefined): boolean {
-  return system !== "ios";
+  return system !== "ios" && system !== "android";
 }
 
 /**
@@ -103,14 +108,17 @@ export function installItThereWords(label: string): string {
 
 /**
  * Whether a device may approve Secrets uses with a key of its own
- * (docs/secrets.md, "Remote decisions"): a phone, or a Mac that may control
- * this Firstmate, which signs with its own Touch ID or password.
+ * (docs/secrets.md, "Remote decisions"): an iOS phone, or a Mac that may
+ * control this Firstmate, which signs with its own Touch ID or password.
  */
 export function approvesSecretUses(device: {
   kind: DeviceKind;
   system?: DeviceSystem | undefined;
 }): boolean {
-  return isPhone(device) || (device.system === "macos" && deviceControls(device.kind));
+  return (
+    (deviceControls(device.kind) && isIosPhone(device)) ||
+    (device.system === "macos" && deviceControls(device.kind))
+  );
 }
 
 /** The chip a device runs on, as its system names it: Apple silicon and Arm are `arm64`. */

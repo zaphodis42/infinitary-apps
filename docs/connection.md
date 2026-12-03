@@ -49,6 +49,7 @@ Every refusal happens on the upgrade, before the device can send a frame:
 | Is not admitted by the pairing seam, or its device's pairing went while it was asked | 401 |
 
 The pairing seam is `any()`, `subscribe(listener)`, `identity()` (the home's TLS key and certificate), `admit(request)` (the paired device the upgrade request's TLS socket proves to be, or null), `holds(deviceId)` and `claim(body, request)` (a device using its link at `/pair`).
+Admission returns the saved system identity with the paired device; a reconnecting hello cannot reclassify an Android pairing.
 Pairing decides how a device proves itself; the connection never reads a secret from an address.
 A change to what is paired reaches the connection before the change returns: every connected device whose `holds` no longer answers true is closed in that same call (`unpaired`), or, when its hello lists `removal-notice`, told so in that call and closed once it closes itself or the grace passes ("Closing"), and a frame from a device no longer held is dropped and the device closed.
 
@@ -116,7 +117,9 @@ A journey waiting for first contact allows both phases, rather than failing a st
 Either way the device's cursor is then the welcome's `epoch` with the newest `seq` it holds.
 
 `access` is `full` when the hello's major is the home's own.
-A `view` connection is also `full` from the home's view floor (`VIEW_FLOOR`) up to the home's major, and on an older home when the `viewFloor` its hello said reaches that home's major, provided its hello says a floor or it is a phone (`system: ios`); a `work` connection is `read` on any other major (`contractAccess`, `docs/contract.md`).
+A `view` connection is also `full` from the home's view floor (`VIEW_FLOOR`) up to the home's major, and on an older home when the `viewFloor` its hello said reaches that home's major, provided its hello says a floor or its saved paired system is iOS.
+A legacy pairing with no saved system retains the iOS hello fallback; a `work` connection is `read` on any other major (`contractAccess`, `docs/contract.md`).
+Android uses the current protocol and view-floor rules; it does not inherit iOS's floor-less compatibility path.
 Both sides ignore a frame's fields they do not know, so a later minor can add one.
 
 Every core push but a `live` one ("Live pushes" below) is numbered once, at the connection, by one journal per listening run (`EventJournal`, `src/core/connection/journal.ts`): `seq` counts from 1 in a fresh random `epoch`, and every welcomed device is sent the same frame under the same number.

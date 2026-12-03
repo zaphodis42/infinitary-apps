@@ -205,7 +205,8 @@
                     "macos",
                     "linux",
                     "windows",
-                    "ios"
+                    "ios",
+                    "android"
                   ]
                 },
                 "chip": {
@@ -834,7 +835,8 @@
               "macos",
               "linux",
               "windows",
-              "ios"
+              "ios",
+              "android"
             ]
           }
         },
@@ -921,7 +923,8 @@
               "macos",
               "linux",
               "windows",
-              "ios"
+              "ios",
+              "android"
             ]
           },
           "chip": {
@@ -9032,7 +9035,8 @@
                 "macos",
                 "linux",
                 "windows",
-                "ios"
+                "ios",
+                "android"
               ]
             },
             "chip": {
@@ -9586,7 +9590,8 @@
                   "macos",
                   "linux",
                   "windows",
-                  "ios"
+                  "ios",
+                  "android"
                 ]
               },
               "chip": {
@@ -10641,7 +10646,8 @@
                   "macos",
                   "linux",
                   "windows",
-                  "ios"
+                  "ios",
+                  "android"
                 ]
               },
               "chip": {
@@ -11932,7 +11938,8 @@
               "macos",
               "linux",
               "windows",
-              "ios"
+              "ios",
+              "android"
             ]
           },
           "chip": {
@@ -12450,7 +12457,8 @@
               "macos",
               "linux",
               "windows",
-              "ios"
+              "ios",
+              "android"
             ]
           },
           "chip": {
@@ -12927,7 +12935,8 @@
               "macos",
               "linux",
               "windows",
-              "ios"
+              "ios",
+              "android"
             ]
           },
           "chip": {
@@ -13756,7 +13765,8 @@
                   "macos",
                   "linux",
                   "windows",
-                  "ios"
+                  "ios",
+                  "android"
                 ]
               },
               "chip": {
@@ -61685,7 +61695,8 @@
                         "macos",
                         "linux",
                         "windows",
-                        "ios"
+                        "ios",
+                        "android"
                       ]
                     },
                     "chip": {
@@ -126196,7 +126207,8 @@
                 "macos",
                 "linux",
                 "windows",
-                "ios"
+                "ios",
+                "android"
               ]
             },
             "chip": {

@@ -23,6 +23,7 @@ import {
   deviceLabel,
   deviceRunsWork,
   type HomeFirewall,
+  isIosPhone,
   isPhone,
   PAIRING_LINK_ALSO_MAX,
   PAIRING_LINK_TTL_MS,
@@ -47,6 +48,7 @@ import {
 } from "../connection/addresses";
 import type { PairedDevice, PairedDevices, PairOutcome } from "../connection/connection";
 import type { ResetRemoval } from "../reset/removals";
+import { DeviceSystems } from "./deviceSystems";
 import { readHomeNumber, writeHomeNumber } from "./homeNumber";
 import {
   HOST_TRUST_FILE,
@@ -98,13 +100,10 @@ import {
   SSH_FILE,
   type SshCleanup,
   type SshRecord,
-  SYSTEMS_FILE,
-  type SystemRecord,
   seenFileSchema,
   sourceAllowedFileSchema,
   type sshCleanupSchema,
   sshFileSchema,
-  systemsFileSchema,
   TAKE_OVER_FILE,
   takeOverIdSchema,
   WHEN_BACK_FILE,
@@ -213,10 +212,7 @@ export class DevicePairing implements PairedDevices {
   private copyTargets: () => string[][] = () => [];
   /** Where each computer that keeps a copy listens for the other copies; none until copies are kept. */
   private copyListens: () => { deviceId: string; listens: string[] }[] = () => [];
-  /** What each device said it is in its hello. */
-  private systems = new Map<string, SystemRecord>();
-  /** That could not be read this run: it is never written over, so nothing in it is lost. */
-  private systemsUnreadable = false;
+  private readonly systems: DeviceSystems;
   private readonly phonePushRecords: PairingPushRecords;
   /** null when the saved list cannot be read: then nobody is admitted and nothing is written. */
   private unreadable: string | null = null;
@@ -242,6 +238,11 @@ export class DevicePairing implements PairedDevices {
     this.joinsFromAnotherMac = options.joinsFromAnotherMac ?? false;
     this.leaveWithWork = options.leaveWithWork ?? (() => false);
     this.lookAtFirewall = options.firewall ?? null;
+    this.systems = new DeviceSystems(
+      this.dir,
+      (text) => this.onProblem(text),
+      (file, value) => this.writeFile(file, value),
+    );
     this.phonePushRecords = new PairingPushRecords(
       this.dir,
       () => this.now(),
@@ -661,7 +662,7 @@ export class DevicePairing implements PairedDevices {
       this.saveSshRecords();
     }
     if (this.reachedAt.delete(deviceId)) this.saveReached();
-    if (this.systems.delete(deviceId) && !this.systemsUnreadable) this.saveSystems();
+    this.systems.remove(deviceId);
     this.phonePushRecords.remove(deviceId);
     this.changed();
     return view;
@@ -671,10 +672,10 @@ export class DevicePairing implements PairedDevices {
   setPush(deviceId: string, registration: PhonePushRegistration | null): PhonePushAnswer {
     this.refuseWhileUnreadable();
     this.phonePushRecords.refuseWhileUnreadable();
-    if (!this.entries.some((entry) => entry.id === deviceId))
-      throw new Error("No device with that id is on the list.");
-    if (!isPhone({ system: this.systems.get(deviceId)?.system }))
-      throw new Error("Only a paired phone has its cards pushed.");
+    const entry = this.entries.find((candidate) => candidate.id === deviceId);
+    if (!entry) throw new Error("No device with that id is on the list.");
+    if (!isIosPhone({ system: this.systems.get(deviceId, entry.keyPin)?.system }))
+      throw new Error("Only a paired iOS device has its cards pushed.");
     return this.phonePushRecords.set(deviceId, registration);
   }
 
@@ -733,8 +734,8 @@ export class DevicePairing implements PairedDevices {
   }
 
   /**
-   * What a device on the list said it is in its hello: kept when it says
-   * something new, and Devices hears of it.
+   * What a device on the list says in its hello; a saved Android identity
+   * cannot be reclassified by a reconnecting client.
    */
   noteSystem(
     deviceId: string,
@@ -744,7 +745,9 @@ export class DevicePairing implements PairedDevices {
       automaticStartup?: import("@shared/devices").AutomaticStartup;
     },
   ): void {
-    if (this.keepSystem(deviceId, said)) this.changed();
+    const entry = this.entries.find((candidate) => candidate.id === deviceId);
+    if (!entry) return;
+    if (this.keepSystem(deviceId, said, entry)) this.changed();
   }
 
   /** The version of Firstmate that did not start on a computer that runs work, if one did not. */
@@ -797,24 +800,9 @@ export class DevicePairing implements PairedDevices {
       chip?: DeviceChip;
       automaticStartup?: import("@shared/devices").AutomaticStartup;
     },
+    entry = this.entries.find((candidate) => candidate.id === deviceId),
   ): boolean {
-    if (this.unreadable || this.systemsUnreadable) return false;
-    if (!this.entries.some((entry) => entry.id === deviceId)) return false;
-    const kept = this.systems.get(deviceId);
-    const next: SystemRecord = { ...kept, ...said };
-    if (
-      kept?.system === next.system &&
-      kept?.chip === next.chip &&
-      kept?.automaticStartup === next.automaticStartup
-    )
-      return false;
-    this.systems.set(deviceId, next);
-    try {
-      this.saveSystems();
-    } catch (error) {
-      this.onProblem(`could not keep what a device is: ${(error as Error).message}`);
-    }
-    return true;
+    return this.systems.note(deviceId, said, entry, Boolean(this.unreadable));
   }
 
   /** When the device was last in reach, if this Mac ever saw it. */
@@ -1121,17 +1109,29 @@ export class DevicePairing implements PairedDevices {
         ? link.locality === "this-mac"
         : this.dialsFromThisMac(on.socket.remoteAddress);
     const kind = joinedKind(link.kind, onThisMac, request.data.window === true, system);
+    const devicePin = peerPin(on.socket);
+    if (
+      kind === "view" &&
+      !request.data.again &&
+      devicePin &&
+      !this.systems.canClaimView(system, devicePin)
+    )
+      return refuse("unknown");
     // Work run as the home's own user on this Mac could read and change
     // everything the captain can: it must run as another user here.
     // On Windows the user says its identifier, and the home compares its own.
     if (deviceRunsWork(kind) && onThisMac && user && sameUser(user, this.ownUid, this.ownSid()))
       return refuse("same-user");
-    const devicePin = peerPin(on.socket);
     if (!devicePin) return refuse("unproven");
     const listed = this.entries.find((entry) => entry.keyPin === devicePin);
     const reached = reachedOn(on.socket);
-    if (request.data.again)
+    if (request.data.again) {
+      if (listed?.kind === "view" && system === "ios")
+        this.systems.note(listed.id, { system }, listed, Boolean(this.unreadable));
+      if (listed?.kind === "view" && !this.systems.canAdmitView(listed.id, listed.keyPin, system))
+        return refuse("unknown");
       return this.foundAgain(link, listed, devicePin, request.data.found, reached, system);
+    }
     // One entry per key, so Remove always cuts the key off.
     if (listed) return refuse("paired");
     const entry: Entry = {
@@ -1143,18 +1143,29 @@ export class DevicePairing implements PairedDevices {
       onThisMac,
       keyPin: devicePin,
     };
+    if (system === "android" && !this.systems.saveAndroidPairing(entry.id, entry.keyPin))
+      throw new Error("The Android system identity could not be saved.");
     link.spent = true;
     try {
       this.save([...this.entries, entry]);
     } catch (error) {
       link.spent = false;
+      if (system === "android") {
+        try {
+          this.systems.remove(entry.id);
+        } catch (cleanupError) {
+          this.onProblem(
+            `could not remove an unpaired Android identity: ${(cleanupError as Error).message}`,
+          );
+        }
+      }
       throw error;
     }
     link.deviceId = entry.id;
     this.noteReached(entry.id, reached);
     this.keepSshRecord(entry.id, link);
     // What it said it runs is kept now, so a phone is known to be one before its first hello.
-    if (system) this.keepSystem(entry.id, { system });
+    if (system && system !== "android") this.keepSystem(entry.id, { system }, entry);
     this.changed();
     const view = this.viewOf(entry);
     try {
@@ -1181,7 +1192,7 @@ export class DevicePairing implements PairedDevices {
     devicePin: string,
     found: FoundTools | undefined,
     reached: string | undefined,
-    system: DeviceSystem | undefined,
+    reportedSystem: DeviceSystem | undefined,
   ): PairOutcome {
     if (!listed) {
       if (this.farewells.delete(devicePin)) {
@@ -1193,7 +1204,10 @@ export class DevicePairing implements PairedDevices {
     // A computer keeps its kind when it finds this Mac again: one that runs
     // work may use any link that adds one, and gains nothing by it.
     // A phone, a view, finds it again with the link for a Mac it joined by.
-    const phone = isPhone({ system }) && listed.kind === "view" && link.kind !== "work";
+    const phone =
+      isPhone({ system: this.systems.get(listed.id, listed.keyPin)?.system ?? reportedSystem }) &&
+      listed.kind === "view" &&
+      link.kind !== "work";
     if (
       listed.kind !== link.kind &&
       !phone &&
@@ -1281,6 +1295,8 @@ export class DevicePairing implements PairedDevices {
     if (!devicePin) return null;
     const entry = this.entries.find((candidate) => candidate.keyPin === devicePin);
     if (entry) {
+      const system = this.systems.get(entry.id, entry.keyPin)?.system;
+      if (entry.kind === "view" && !this.systems.canAdmitView(entry.id, entry.keyPin)) return null;
       this.noteReached(entry.id, reachedOn(request.socket));
       if (request.headers.upgrade?.toLowerCase() === "websocket") {
         const peer = request.socket.remoteAddress?.replace(/^::ffff:/, "");
@@ -1302,6 +1318,7 @@ export class DevicePairing implements PairedDevices {
       return {
         id: entry.id,
         kind: entry.kind,
+        ...(system ? { system } : {}),
         ...(entry.onThisMac !== undefined ? { onThisMac: entry.onThisMac } : {}),
       };
     }
@@ -1569,16 +1586,6 @@ export class DevicePairing implements PairedDevices {
     } catch {
       this.onProblem("Which devices to remove once they are back cannot be read.");
     }
-    try {
-      const path = join(this.dir, SYSTEMS_FILE);
-      if (existsSync(path))
-        this.systems = new Map(
-          Object.entries(systemsFileSchema.parse(JSON.parse(readFileSync(path, "utf8"))).devices),
-        );
-    } catch {
-      this.systemsUnreadable = true;
-      this.onProblem("What each device is cannot be read; Devices names each one a computer.");
-    }
     this.phonePushRecords.load();
   }
 
@@ -1686,7 +1693,7 @@ export class DevicePairing implements PairedDevices {
     const { keyPin: _pin, ...view } = entry;
     const remoteLogin = this.sshRecords.get(entry.id)?.address;
     const packageUpdateAt = this.packageUpdateAddresses?.[entry.id];
-    const said = this.systems.get(entry.id);
+    const said = this.systems.get(entry.id, entry.keyPin);
     const reached = this.reachedAt.get(entry.id);
     let classified = this.reachedNetworks.get(entry);
     if (!classified || classified.address !== reached) {
@@ -1739,10 +1746,6 @@ export class DevicePairing implements PairedDevices {
       version: 1,
       devices: Object.fromEntries(this.failedUpdates),
     });
-  }
-
-  private saveSystems(): void {
-    this.writeFile(SYSTEMS_FILE, { version: 1, devices: Object.fromEntries(this.systems) });
   }
 
   private saveReached(): void {

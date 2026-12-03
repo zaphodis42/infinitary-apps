@@ -148346,7 +148346,7 @@ ${FRAME_KEYBOARD_SCRIPT}
   strictObject({ deviceId: string().min(1).max(64) });
   const deviceKindSchema = _enum(["mac", "work", "view"]);
   const deviceRoleSchema = _enum(["view", "work"]);
-  const deviceSystemSchema = _enum(["macos", "linux", "windows", "ios"]);
+  const deviceSystemSchema = _enum(["macos", "linux", "windows", "ios", "android"]);
   const deviceChipSchema = _enum(["arm64", "x64"]);
   const PAIRING_LINK_PREFIX = "infinitary://join?";
   const KEY_TEXT_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -153857,8 +153857,8 @@ ${FRAME_KEYBOARD_SCRIPT}
     window: literal(true).optional(),
     /**
      * The system the device runs (docs/devices.md, "What a device is").
-     * A phone (`ios`) joins as a `view` whichever link it used, so it is never
-     * a computer that runs work (docs/devices.md, "Joining").
+     * A phone (`ios` or `android`) joins as a `view` using a Mac or view
+     * invitation, never one for work (docs/devices.md, "Joining").
      */
     system: deviceSystemSchema.optional()
   });

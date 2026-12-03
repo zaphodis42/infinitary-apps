@@ -23,6 +23,8 @@ import type { LocalDoorRun } from "./localDoor";
 export type PairedDevice = {
   readonly id: string;
   readonly kind: DeviceKind;
+  /** System identity saved before this connection's hello. */
+  readonly system?: DeviceSystem;
   /**
    * Whether it joined from this Mac itself, as pairing found it; absent
    * when its entry does not say. A computer that runs work hears it in its

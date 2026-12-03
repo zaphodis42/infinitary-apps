@@ -1,9 +1,22 @@
 import { homeHearsWhileReading } from "@shared/contractFeatures";
 import { HOME } from "@shared/deviceNames";
-import { CORE_INVOKE_CHANNELS, invokeContract, PROTOCOL_VERSION } from "@shared/ipc";
+import { deviceViewSchema } from "@shared/devices";
+import {
+  CORE_INVOKE_CHANNELS,
+  HOME_CAPABILITIES,
+  invokeContract,
+  PROTOCOL_VERSION,
+  VIEW_FLOOR,
+} from "@shared/ipc";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { connectClient } from "../../../tests/helpers/connectionClient";
 import { changed, home } from "../../../tests/helpers/connectionHome";
+import { claimLink } from "../devices/dial";
+import type { CoreDispatch } from "../dispatcher";
+import { ANDROID_SYSTEM } from "./cardCompatibility";
+
+const PRE_A4_SYSTEMS = z.enum(["macos", "linux", "windows", "ios"]);
 
 /** The connection's reach checks: which requests a view may ask, by what its hello says and by version, against a stand-in core. */
 describe("the home's connection", () => {
@@ -200,13 +213,14 @@ describe("the home's connection", () => {
   // while a phone from before the floor reads them as text and keeps changing things.
   it("keeps a computer viewing from before the floor on reads, and lets a phone from before it change things", async () => {
     const at = await home({ protocolVersion: "3.2.0", viewFloor: 2 });
-    const viewGrant = await at.join("view");
-    const computer = await connectClient(viewGrant, {
+    const computer = await connectClient(await at.join("view", "Old desktop"), {
       protocolVersion: "2.9.0",
       system: { system: "macos" },
     });
-    const unsaid = await connectClient(viewGrant, { protocolVersion: "2.9.0" });
-    const phone = await connectClient(viewGrant, {
+    const unsaid = await connectClient(await at.join("view", "Unclassified view"), {
+      protocolVersion: "2.9.0",
+    });
+    const phone = await connectClient(await at.join("view", "Legacy iPhone"), {
       protocolVersion: "2.9.0",
       system: { system: "ios" },
     });
@@ -222,17 +236,364 @@ describe("the home's connection", () => {
     expect(at.asked.map((ask) => ask.channel)).toEqual(["inf:cards:close"]);
   });
 
+  // INA-7 A4: Android keeps view authority while phone-only request gates still distinguish it from a desktop view.
+  it("recognizes Android as a phone without giving it a desktop view's Secrets requests", async () => {
+    const forwarded: { channel: string; args: unknown; actor: unknown }[] = [];
+    const at = await home({
+      dispatch: (async (channel, args, actor) => {
+        forwarded.push({ channel, args, actor });
+        if (channel === "inf:app:healthcheck")
+          return {
+            ok: true,
+            version: "9.9.9",
+            platform: "test-os",
+            protocolVersion: PROTOCOL_VERSION,
+            capabilities: [...HOME_CAPABILITIES],
+          };
+        if (channel === "inf:settings:sharing:phone") return null;
+        throw new Error("malformed request");
+      }) as CoreDispatch,
+    });
+    const { link } = at.pairing.invite({ kind: "view", at: at.at });
+    await at.connection.settled();
+    const grant = await claimLink(link, {
+      kind: "view",
+      name: "Android phone",
+      system: "android",
+    });
+    const android = await connectClient(grant, {
+      protocolVersion: PROTOCOL_VERSION,
+      viewFloor: VIEW_FLOOR,
+      changes: ["secrets-from-a-view"],
+      system: { system: "macos" },
+    });
+    expect(at.pairing.list().find((device) => device.id === grant.deviceId)).toMatchObject({
+      system: "android",
+    });
+    const desktopGrant = await at.join("view", "Desktop view");
+    const desktop = await connectClient(desktopGrant, {
+      changes: ["secrets-from-a-view"],
+      viewFloor: VIEW_FLOOR,
+      system: { system: "macos" },
+    });
+
+    expect(android.welcome.access).toBe("full");
+    expect(await android.invoke("inf:app:healthcheck", [])).toMatchObject({
+      capabilities: ["connection"],
+    });
+    await expect(android.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
+      "malformed request",
+    );
+    expect(
+      await android.invoke("inf:settings:sharing:phone", [
+        { name: "ios_launch", data: { device: "iphone" }, version: "0.1.0", at: 1 },
+      ]),
+    ).toBeNull();
+    await expect(android.invoke("inf:work:progress", [])).rejects.toThrow(
+      "asked only by a computer that runs work",
+    );
+    await expect(android.invoke("inf:presence:get", [])).rejects.toThrow(
+      `answered only on ${HOME.the}`,
+    );
+    await expect(android.invoke("inf:secrets:shown", [])).rejects.toThrow(
+      `answered only on ${HOME.the}`,
+    );
+    await expect(desktop.invoke("inf:secrets:shown", [])).rejects.toThrow("malformed request");
+    expect(forwarded.map((ask) => ask.channel)).toEqual([
+      "inf:app:healthcheck",
+      "inf:cards:close",
+      "inf:settings:sharing:phone",
+      "inf:secrets:shown",
+    ]);
+    expect(forwarded.map((ask) => ask.actor)).toEqual([
+      {
+        kind: "captain",
+        view: grant.deviceId,
+        viewVersion: PROTOCOL_VERSION,
+        viewChanges: ["secrets-from-a-view"],
+      },
+      {
+        kind: "captain",
+        view: grant.deviceId,
+        viewVersion: PROTOCOL_VERSION,
+        viewChanges: ["secrets-from-a-view"],
+      },
+      {
+        kind: "captain",
+        view: grant.deviceId,
+        viewVersion: PROTOCOL_VERSION,
+        viewChanges: ["secrets-from-a-view"],
+      },
+      {
+        kind: "captain",
+        view: desktopGrant.deviceId,
+        viewVersion: PROTOCOL_VERSION,
+        viewChanges: ["secrets-from-a-view"],
+      },
+    ]);
+  });
+
+  it("projects mixed Android and iOS device data through real connection reads, mutation, live pushes, and replay", async () => {
+    let at: Awaited<ReturnType<typeof home>> | undefined;
+    const dispatch = (async (channel, args) => {
+      if (!at) throw new Error("The home is not ready.");
+      if (channel === "inf:devices:list") return at.pairing.list();
+      if (channel === "inf:devices:remove") {
+        const deviceId = z.string().parse(Array.isArray(args) ? args[0] : undefined);
+        const removed = at.pairing.remove(deviceId);
+        at.events.emit("inf:devices", at.pairing.list());
+        return removed;
+      }
+      throw new Error("malformed request");
+    }) as CoreDispatch;
+    at = await home({ dispatch });
+
+    const joinPhone = async (system: "android" | "ios", name: string) => {
+      const { link } = at.pairing.invite({ kind: "mac", at: at.at });
+      await at.connection.settled();
+      return claimLink(link, { kind: "mac", name, system });
+    };
+    const android = await joinPhone("android", "Android phone");
+    const androidMutation = await joinPhone("android", "Android mutation phone");
+    const ios = await joinPhone("ios", "iPhone");
+    const older = await connectClient(await at.join("view", "Older desktop"), {
+      viewFloor: VIEW_FLOOR,
+      system: { system: "macos" },
+    });
+    const current = await connectClient(await at.join("view", "Current desktop"), {
+      changes: [ANDROID_SYSTEM],
+      viewFloor: VIEW_FLOOR,
+      system: { system: "macos" },
+    });
+    const olderReplayCursor = older.cursor();
+    const currentReplayCursor = current.cursor();
+    const mixedDevices = at.pairing.list();
+
+    const olderList = await older.invoke("inf:devices:list", []);
+    const currentList = await current.invoke("inf:devices:list", []);
+    const preA4DeviceView = deviceViewSchema.extend({ system: PRE_A4_SYSTEMS.optional() });
+    expect(z.array(preA4DeviceView).parse(olderList)).toEqual(olderList);
+    const olderAndroid = olderList.find((device) => device.id === android.deviceId);
+    const olderAndroidMutation = olderList.find((device) => device.id === androidMutation.deviceId);
+    const olderIos = olderList.find((device) => device.id === ios.deviceId);
+    expect(olderAndroid).toBeDefined();
+    expect(olderAndroid).not.toHaveProperty("system");
+    expect(olderAndroidMutation).toBeDefined();
+    expect(olderAndroidMutation).not.toHaveProperty("system");
+    expect(olderIos).toMatchObject({ id: ios.deviceId, system: "ios" });
+    expect(currentList.find((device) => device.id === android.deviceId)).toMatchObject({
+      id: android.deviceId,
+      system: "android",
+    });
+    expect(currentList.find((device) => device.id === androidMutation.deviceId)).toMatchObject({
+      id: androidMutation.deviceId,
+      system: "android",
+    });
+
+    at.events.emit("inf:devices", mixedDevices);
+    const olderLive = await older.push((push) => push.channel === "inf:devices");
+    const currentLive = await current.push((push) => push.channel === "inf:devices");
+    const olderLiveAndroid = (olderLive.payload as { id: string; system?: string }[]).find(
+      (device) => device.id === android.deviceId,
+    );
+    expect(olderLiveAndroid).toBeDefined();
+    expect(olderLiveAndroid).not.toHaveProperty("system");
+    expect(
+      (olderLive.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === ios.deviceId,
+      ),
+    ).toMatchObject({ id: ios.deviceId, system: "ios" });
+    expect(
+      (olderLive.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === androidMutation.deviceId,
+      ),
+    ).not.toHaveProperty("system");
+    expect(
+      (currentLive.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === android.deviceId,
+      ),
+    ).toMatchObject({ id: android.deviceId, system: "android" });
+    expect(
+      (currentLive.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === androidMutation.deviceId,
+      ),
+    ).toMatchObject({ id: androidMutation.deviceId, system: "android" });
+    expect(
+      (currentLive.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === ios.deviceId,
+      ),
+    ).toMatchObject({ id: ios.deviceId, system: "ios" });
+
+    const replayOlder = await connectClient(await at.join("view", "Older replay"), {
+      cursor: olderReplayCursor,
+      viewFloor: VIEW_FLOOR,
+      system: { system: "macos" },
+    });
+    const replayCurrent = await connectClient(await at.join("view", "Current replay"), {
+      changes: [ANDROID_SYSTEM],
+      cursor: currentReplayCursor,
+      viewFloor: VIEW_FLOOR,
+      system: { system: "macos" },
+    });
+    const olderReplay = await replayOlder.push((push) => push.channel === "inf:devices");
+    const currentReplay = await replayCurrent.push((push) => push.channel === "inf:devices");
+    expect(z.array(preA4DeviceView).parse(olderLive.payload)).toEqual(olderLive.payload);
+    const replayAndroid = (olderReplay.payload as { id: string; system?: string }[]).find(
+      (device) => device.id === android.deviceId,
+    );
+    expect(replayAndroid).toBeDefined();
+    expect(replayAndroid).not.toHaveProperty("system");
+    expect(
+      (olderReplay.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === ios.deviceId,
+      ),
+    ).toMatchObject({ id: ios.deviceId, system: "ios" });
+    expect(
+      (olderReplay.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === androidMutation.deviceId,
+      ),
+    ).not.toHaveProperty("system");
+    expect(z.array(preA4DeviceView).parse(olderReplay.payload)).toEqual(olderReplay.payload);
+    expect(
+      (currentReplay.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === android.deviceId,
+      ),
+    ).toMatchObject({ id: android.deviceId, system: "android" });
+    expect(
+      (currentReplay.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === androidMutation.deviceId,
+      ),
+    ).toMatchObject({ id: androidMutation.deviceId, system: "android" });
+    expect(
+      (currentReplay.payload as { id: string; system?: string }[]).find(
+        (device) => device.id === ios.deviceId,
+      ),
+    ).toMatchObject({ id: ios.deviceId, system: "ios" });
+
+    const currentRemoved = await current.invoke("inf:devices:remove", [androidMutation.deviceId]);
+    expect(deviceViewSchema.parse(currentRemoved)).toEqual(currentRemoved);
+    expect(currentRemoved).toMatchObject({
+      id: androidMutation.deviceId,
+      kind: "view",
+      system: "android",
+    });
+
+    const removed = await older.invoke("inf:devices:remove", [android.deviceId]);
+    expect(preA4DeviceView.parse(removed)).toEqual(removed);
+    expect(removed).toMatchObject({ id: android.deviceId, kind: "view" });
+    expect(removed).not.toHaveProperty("system");
+    expect(at.pairing.list().some((device) => device.id === android.deviceId)).toBe(false);
+  });
+
+  // INA-7 A4: a host below Android's view floor must not forward an incompatible mutation.
+  it("keeps a paired Android view read-only on a host below the phone's view floor", async () => {
+    const at = await home({ protocolVersion: `${VIEW_FLOOR - 1}.0.0`, viewFloor: VIEW_FLOOR - 1 });
+    const { link } = at.pairing.invite({ kind: "view", at: at.at });
+    await at.connection.settled();
+    const grant = await claimLink(link, {
+      kind: "view",
+      name: "Android phone",
+      system: "android",
+    });
+    const android = await connectClient(grant, {
+      protocolVersion: PROTOCOL_VERSION,
+      viewFloor: VIEW_FLOOR,
+      system: { system: "android" },
+    });
+
+    expect(android.welcome.access).toBe("read");
+    expect(await android.invoke("inf:app:healthcheck", [])).toMatchObject({
+      capabilities: ["connection"],
+    });
+    await expect(android.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
+      `only reads from a home on ${VIEW_FLOOR - 1}.0.0 until it is updated`,
+    );
+    expect(at.asked.map((ask) => ask.channel)).toEqual(["inf:app:healthcheck"]);
+  });
+
+  // INA-7 A4: only iOS keeps its floorless legacy view exception.
+  it("keeps a floorless Android view read-only while preserving the iOS exception", async () => {
+    const at = await home({ protocolVersion: PROTOCOL_VERSION, viewFloor: VIEW_FLOOR });
+    const { link: androidLink } = at.pairing.invite({ kind: "view", at: at.at });
+    await at.connection.settled();
+    const androidGrant = await claimLink(androidLink, {
+      kind: "view",
+      name: "Android phone",
+      system: "android",
+    });
+    const android = await connectClient(androidGrant, {
+      protocolVersion: `${VIEW_FLOOR}.0.0`,
+      system: { system: "android" },
+    });
+    const { link: iosLink } = at.pairing.invite({ kind: "view", at: at.at });
+    const iosGrant = await claimLink(iosLink, {
+      kind: "view",
+      name: "Legacy iPhone",
+      system: "ios",
+    });
+    const ios = await connectClient(iosGrant, {
+      protocolVersion: `${VIEW_FLOOR}.0.0`,
+      system: { system: "ios" },
+    });
+
+    expect([android.welcome.access, ios.welcome.access]).toEqual(["read", "full"]);
+    await expect(android.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
+      `only reads from a home on ${PROTOCOL_VERSION} until it is updated`,
+    );
+    await expect(ios.invoke("inf:cards:close", ["card-1"])).rejects.toThrow("malformed request");
+    expect(at.asked.map((ask) => ask.channel)).toEqual(["inf:cards:close"]);
+  });
+
+  // INA-7 A4: adding Android must not widen or narrow an existing iOS pairing's compatibility window.
+  it("keeps an existing iOS pairing's reads and writes inside its protocol window only", async () => {
+    const at = await home({ protocolVersion: PROTOCOL_VERSION, viewFloor: VIEW_FLOOR });
+    const grant = await at.join("view");
+    const currentMajor = Number(PROTOCOL_VERSION.split(".")[0]);
+
+    for (const major of [VIEW_FLOOR, currentMajor]) {
+      const ios = await connectClient(grant, {
+        protocolVersion: `${major}.0.0`,
+        system: { system: "ios" },
+      });
+      expect(ios.welcome.access).toBe("full");
+      expect(await ios.invoke("inf:app:healthcheck", [])).toMatchObject({
+        capabilities: ["connection"],
+      });
+      await expect(ios.invoke("inf:cards:close", ["card-1"])).rejects.toThrow("malformed request");
+    }
+
+    const outside = await connectClient(grant, {
+      protocolVersion: `${VIEW_FLOOR - 1}.0.0`,
+      system: { system: "ios" },
+    });
+    expect(outside.welcome.access).toBe("read");
+    expect(await outside.invoke("inf:app:healthcheck", [])).toMatchObject({
+      capabilities: ["connection"],
+    });
+    await expect(outside.invoke("inf:cards:close", ["card-1"])).rejects.toThrow(
+      `only reads from a home on ${PROTOCOL_VERSION} until it is updated`,
+    );
+    expect(at.asked.map((ask) => ask.channel)).toEqual([
+      "inf:app:healthcheck",
+      "inf:cards:close",
+      "inf:app:healthcheck",
+      "inf:cards:close",
+      "inf:app:healthcheck",
+    ]);
+  });
+
   // INF-7970's plan, part 1 (docs/secrets.md, "From a window on another computer"): Settings ->
   // Secrets answers a computer's window that lists the change; a phone keeps only its approvals.
   it("answers Settings -> Secrets to a computer's window that lists the change, never to a phone or an older window", async () => {
     const at = await home();
-    const grant = await at.join("view");
-    const window = await connectClient(grant, {
+    const window = await connectClient(await at.join("view", "Desktop window"), {
       changes: ["secrets-from-a-view"],
       system: { system: "macos" },
     });
-    const older = await connectClient(grant, { system: { system: "macos" } });
-    const phone = await connectClient(grant, {
+    const older = await connectClient(await at.join("view", "Older desktop"), {
+      system: { system: "macos" },
+    });
+    const phone = await connectClient(await at.join("view", "Paired iPhone"), {
       changes: ["secrets-from-a-view"],
       system: { system: "ios" },
     });

@@ -5,13 +5,16 @@ import { platformProfile } from "./platform";
 import { remoteLoginWords } from "./remoteLogin";
 
 describe("what a device is called (the captain's computer everywhere)", () => {
+  // INA-7 A4: Android has the same phone identity as existing iOS pairings.
   it("calls every computer a computer, Macs included, and a phone a phone", () => {
     const named = (system: DeviceSystem | undefined) => deviceNoun({ system });
     expect(named("macos")).toBe("computer");
     expect(named("linux")).toBe("computer");
     expect(named("windows")).toBe("computer");
     expect(named("ios")).toBe("phone");
+    expect(named("android")).toBe("phone");
     expect(aDevice({ system: "ios" })).toBe("a phone");
+    expect(aDevice({ system: "android" })).toBe("a phone");
     expect(aDevice({ system: "linux" })).toBe("a computer");
   });
 

@@ -44,7 +44,7 @@ import {
   takesWork,
 } from "@shared/contractFeatures";
 import { COMPUTER, HOME } from "@shared/deviceNames";
-import { type DeviceRole, deviceMayBe, deviceNameSchema } from "@shared/devices";
+import { type DeviceRole, deviceMayBe, deviceNameSchema, isPhone } from "@shared/devices";
 import { type FmEvent, isStreamedEvent } from "@shared/events";
 import { HOME_MOVE_START_HERE, HOME_MOVED_LIVE } from "@shared/homeMove";
 import {
@@ -676,9 +676,12 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
         return;
       }
       client.role = role;
+      // Older iOS pairings may lack a saved system; preserve only their iOS hello fallback.
+      const system = client.device.system ?? (hello.system === "ios" ? "ios" : undefined);
+      const trustedHello = { ...hello, system };
       // A replay that would weigh more than what a reload reads first reloads instead.
       const replay = replayFor(role, hello);
-      const phone = role === "view" && hello.system === "ios";
+      const phone = role === "view" && isPhone({ system });
       const reload = replay ? reloadBytes(phone) : undefined;
       const missed =
         replay && (reload === undefined || replayBytes(replay) <= reload) ? replay : null;
@@ -686,24 +689,24 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
       client.spelling = spellingFor(readSpellings(hello.spellings), speaks);
       client.appVersion = hello.appVersion;
       client.changes = hello.changes;
-      client.unreadLook = unreadLook(hello);
+      client.unreadLook = unreadLook(trustedHello);
       client.cardReads = {
-        updates: hello.system === "ios" || readsSeenUpdate(hello.protocolVersion, hello.changes),
-        ended: hello.system === "ios" || readsEndedCards(hello.protocolVersion, hello.changes),
+        updates: system === "ios" || readsSeenUpdate(hello.protocolVersion, hello.changes),
+        ended: system === "ios" || readsEndedCards(hello.protocolVersion, hello.changes),
         // A view that has typed notes draws them, a phone that lists them included; one without reads plain lines.
-        annotations: viewHas(hello, "card-annotations"),
+        annotations: viewHas(trustedHello, "card-annotations"),
         // An older desktop reads a card strictly; a phone ignores the field and draws no Save.
-        files: hello.system === "ios" || viewHas(hello, "card-files"),
+        files: system === "ios" || viewHas(trustedHello, "card-files"),
         // An older desktop reads a card's file strictly; a phone ignores the origin.
-        fileOrigins: hello.system === "ios" || listsChange(hello.changes, MERGE_CARD_FILES),
+        fileOrigins: system === "ios" || listsChange(hello.changes, MERGE_CARD_FILES),
         // A view without the command's mark, the phone included, gets the line without it.
-        through: viewHas(hello, "from-the-command"),
+        through: viewHas(trustedHello, "from-the-command"),
         // An older desktop or phone reads answers strictly: a view gets the mark once its hello lists it.
         skipped: listsChange(hello.changes, CARD_ANSWER_SKIPPED),
         // A view that draws no place, the phone included, reads each such note as a line of words.
         places: listsChange(hello.changes, CARD_NOTE_PLACES),
         // An older desktop reads a card strictly; a phone ignores the lists until it answers them.
-        liveReads: hello.system === "ios" || listsChange(hello.changes, CARD_LIVE_READS),
+        liveReads: system === "ios" || listsChange(hello.changes, CARD_LIVE_READS),
         // An older view reads who answers as a closed set, or draws a plain field beside a masked one.
         answeredByCrewmate: listsChange(hello.changes, CARD_ANSWERED_BY_CREWMATE),
         // An older desktop reads a thread line strictly; a phone gets the pictures once it lists them.
@@ -713,10 +716,10 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
         fseventsd: listsChange(hello.changes, FSEVENTSD_RESOURCE_READING),
       };
       client.sharedCards =
-        hello.system === "ios" || readsSharedCards(hello.protocolVersion, hello.changes);
-      client.actionReads = actionReadsFor(hello);
-      client.streamed = unnumberedFor(hello, STREAMED_EVENTS_LIVE);
-      client.readings = unnumberedFor(hello, COMPUTER_READINGS_LIVE);
+        system === "ios" || readsSharedCards(hello.protocolVersion, hello.changes);
+      client.actionReads = actionReadsFor(trustedHello);
+      client.streamed = unnumberedFor(trustedHello, STREAMED_EVENTS_LIVE);
+      client.readings = unnumberedFor(trustedHello, COMPUTER_READINGS_LIVE);
       client.drafts = listsChange(hello.changes, CARD_DRAFTS_CHANGE) ? "live" : "none";
       // From the welcome on, a long frame goes as parts to a device that reads them.
       client.out.parts = readsFrameParts(hello.protocolVersion, hello.changes);
@@ -724,7 +727,7 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
       // A computer viewing from before the floor (its hello says none) reads closed lists
       // strictly, so like work it changes things only on this home's major (INF-1649 review
       // R4, the captain's "Keep version-11 views read-only"); a phone reads them as text.
-      const floored = role === "view" && (hello.viewFloor !== undefined || hello.system === "ios");
+      const floored = role === "view" && (hello.viewFloor !== undefined || system === "ios");
       // A local client is this computer's own build at this computer's own
       // home (docs/connection.md, "The local door"): it changes things,
       // whatever version either says.
@@ -785,7 +788,7 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
             : {}),
           // A view from before one rule for every view still waits to hear this
           // before it asks the wider set.
-          ...(role === "view" && !viewHas(hello, EVERY_VIEW_ASKS)
+          ...(role === "view" && !viewHas(trustedHello, EVERY_VIEW_ASKS)
             ? { startedByCommand: true }
             : {}),
           spellings: SPELLINGS,

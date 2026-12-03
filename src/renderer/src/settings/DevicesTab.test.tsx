@@ -183,7 +183,8 @@ describe("Settings -> Devices", () => {
   });
 
   // INF-1456, the captain's answer: each computer's row names its chip, "one
-  // word on the computer's row, from what it already said at pairing".
+  // word on the computer's row, from what it already said at pairing". INA-7 A4
+  // extends the same phone identity to Android.
   it("names each device by what it said it is: a Mac or a Linux computer is a computer with its chip, a phone a phone", () => {
     const joined = `joined today ${time(AIR.pairedAt)}`;
     expect(deviceIdentity({ ...AIR, system: "macos", chip: "arm64" }, NOW)).toBe(
@@ -196,10 +197,38 @@ describe("Settings -> Devices", () => {
       `a computer · Intel or AMD · ${joined}`,
     );
     expect(deviceIdentity({ ...AIR, system: "ios" }, NOW)).toBe(`a phone · ${joined}`);
+    expect(deviceIdentity({ ...AIR, system: "android" }, NOW)).toBe(`a phone · ${joined}`);
     expect(deviceIdentity(AIR, NOW)).toBe(`a computer · ${joined}`);
-    const html = render({ devices: [{ ...AIR, id: "pocket", name: "Pocket", system: "ios" }] });
+    const html = render({ devices: [{ ...AIR, id: "pocket", name: "Pocket", system: "android" }] });
     expect(words(html)).toContain("a phone · joined today");
+    expect(html.match(/data-device-glyph="handset"/g)).toHaveLength(1);
     expect(acts(html)).toContain("remove");
+  });
+
+  // Intent: INA-36's Settings finding requires the Android row to match iOS and desktop identities.
+  it("keeps iOS and desktop labels and glyphs while identifying Android as a phone", () => {
+    const android: DeviceView = { ...AIR, id: "android-row", name: "Pixel", system: "android" };
+    const ios: DeviceView = { ...AIR, id: "ios-row", name: "iPhone", system: "ios" };
+    const desktop: DeviceView = { ...AIR, id: "desktop-row", name: "Mac mini", system: "macos" };
+    const selected = (device: DeviceView) => {
+      const html = render({ devices: [device], selection: device.id });
+      const start = html.indexOf(`data-device-row="${device.id}"`);
+      const next = html.indexOf('class="fm-devices-row fm-devices-entry"', start + 1);
+      const row = html.slice(start, next < 0 ? undefined : next);
+      const nodeStart = html.indexOf(`data-device-select="${device.id}"`);
+      const nodeEnd = html.indexOf("</button>", nodeStart);
+      return { row, node: html.slice(nodeStart, nodeEnd) };
+    };
+
+    const androidView = selected(android);
+    expect(words(androidView.row)).toContain("a phone");
+    expect(androidView.node).toContain('data-device-glyph="handset"');
+    const iosView = selected(ios);
+    expect(words(iosView.row)).toContain("a phone");
+    expect(iosView.node).toContain('data-device-glyph="handset"');
+    const desktopView = selected(desktop);
+    expect(words(desktopView.row)).toContain("a computer");
+    expect(desktopView.node).toContain('data-device-glyph="computer"');
   });
 
   it("says beside the way to add one that running as another user can read your home folder's files", () => {
