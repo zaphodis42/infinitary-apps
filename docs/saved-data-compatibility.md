@@ -450,10 +450,10 @@ The home keeps non-Android system and chip metadata in `devices/systems.json`, a
 It keeps Android display metadata in `devices/android-systems.json` and Android identity in the independent, key-bound files `devices/android-pairings.json` and `devices/android-pairing-authority.json`.
 The device list itself keeps its shape, so an older build reads it as before and never reads the new files.
 A `systems.json` this build cannot read is left as it is; non-Android devices read as computers, while saved Android pairings retain their view-only identity.
-Either readable key-bound Android identity file preserves view-only authority if the other identity file or optional display metadata is unavailable; display metadata and unshipped formats do not establish Android authority.
-An Android view without either key-bound identity record cannot gain Android authority from display metadata or an unshipped format.
-A legacy iPhone with no system record can restore iOS on authenticated reconnect when both identity files are readable and neither identifies Android.
-If exactly one identity file is unreadable, its readable sibling must have no Android record, and `systems.json` and `android-systems.json` must be readable with no Android record for that pairing.
+Both key-bound identity files are written before an Android grant; a matching record without a conflict in either file preserves view-only authority, independently of display metadata.
+A missing identity file is a readable empty record, so if its sibling is unreadable, absence of the device from the readable file establishes that it is not Android; a matching record preserves Android, while a conflicting key or two unreadable files leave authority unknown and fail closed.
+Display metadata and unshipped formats never establish Android authority, and `android-systems.json` never decides admission.
+A legacy iPhone with no system record can recover on authenticated reconnect when the key-bound identity decision establishes that it is not Android; optional Android display metadata cannot deny that view.
 A saved Android identity always overrides a report.
 The format revision therefore stays at 1.
 

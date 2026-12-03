@@ -37,15 +37,15 @@ import {
 } from "@shared/standbyPhone";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
+import { androidPairingIdentityFromRecords } from "../devices/deviceSystems";
 import { type DeviceKey, type DialOptions, homeSocketUrl, pinnedAny } from "../devices/dial";
 import { peerPin, writePrivate } from "../devices/identity";
 import {
   ANDROID_PAIRING_AUTHORITY_FILE,
   ANDROID_PAIRINGS_FILE,
-  ANDROID_SYSTEMS_FILE,
+  type AndroidPairingIdentity,
   androidPairingAuthorityFileSchema,
   androidPairingsFileSchema,
-  androidSystemsFileSchema,
 } from "../devices/pairingRecords";
 import { hashFile } from "../homeMove/record";
 import { CopyAccess } from "./copyAccess";
@@ -512,30 +512,15 @@ export class StandbyPeers {
       const systems = systemsSchema.parse(
         JSON.parse(readFileSync(this.recordFile("devices/systems.json"), "utf8")),
       );
-      const androidSystemsPath = this.recordFile(`devices/${ANDROID_SYSTEMS_FILE}`);
       const androidPairingsPath = this.recordFile(`devices/${ANDROID_PAIRINGS_FILE}`);
       const androidAuthorityPath = this.recordFile(`devices/${ANDROID_PAIRING_AUTHORITY_FILE}`);
-      let androidPairingsUnreadable = false;
-      let androidAuthorityUnreadable = false;
-      let androidSystemIds = new Set<string>();
-      let androidPairingIds = new Set<string>();
-      let androidAuthorityIds = new Set<string>();
+      let androidPairingsReadable = true;
+      let androidAuthorityReadable = true;
+      let androidPairings = new Map<string, AndroidPairingIdentity>();
+      let androidAuthority = new Map<string, AndroidPairingIdentity>();
       try {
-        androidSystemIds = new Set(
-          Object.keys(
-            androidSystemsFileSchema.parse(
-              existsSync(androidSystemsPath)
-                ? JSON.parse(readFileSync(androidSystemsPath, "utf8"))
-                : { version: 1, devices: {} },
-            ).devices,
-          ),
-        );
-      } catch {
-        // The key-bound identity files below govern admission; display metadata is optional.
-      }
-      try {
-        androidPairingIds = new Set(
-          Object.keys(
+        androidPairings = new Map(
+          Object.entries(
             androidPairingsFileSchema.parse(
               existsSync(androidPairingsPath)
                 ? JSON.parse(readFileSync(androidPairingsPath, "utf8"))
@@ -544,11 +529,11 @@ export class StandbyPeers {
           ),
         );
       } catch {
-        androidPairingsUnreadable = true;
+        androidPairingsReadable = false;
       }
       try {
-        androidAuthorityIds = new Set(
-          Object.keys(
+        androidAuthority = new Map(
+          Object.entries(
             androidPairingAuthorityFileSchema.parse(
               existsSync(androidAuthorityPath)
                 ? JSON.parse(readFileSync(androidAuthorityPath, "utf8"))
@@ -557,16 +542,20 @@ export class StandbyPeers {
           ),
         );
       } catch {
-        androidAuthorityUnreadable = true;
+        androidAuthorityReadable = false;
       }
-      if (androidPairingsUnreadable && androidAuthorityUnreadable) return false;
       return listed.devices.some(
         (device) =>
           device.keyPin === pin &&
           systems.devices[device.id]?.system === "ios" &&
-          !androidSystemIds.has(device.id) &&
-          !androidPairingIds.has(device.id) &&
-          !androidAuthorityIds.has(device.id),
+          androidPairingIdentityFromRecords(
+            device.id,
+            device.keyPin,
+            androidPairings,
+            androidAuthority,
+            androidPairingsReadable,
+            androidAuthorityReadable,
+          ) === false,
       );
     } catch {
       return false;

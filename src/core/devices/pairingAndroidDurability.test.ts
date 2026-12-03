@@ -229,8 +229,8 @@ describe("Android pairing identity durability", () => {
     expect(pairing.list()).toEqual([]);
   });
 
-  // Intent: INA-36 keeps Android view authority tied to readable pairing identity, not display metadata.
-  it("admits Android with a readable key identity when display metadata is unreadable", () => {
+  // Intent: A4 keeps view claims independent of optional Android display metadata.
+  it("uses key-bound identity rather than Android display data for view claims", () => {
     const dir = scratchDir("infinitary-android-pairing-");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), "{ unreadable");
@@ -265,7 +265,7 @@ describe("Android pairing identity durability", () => {
 
     expect(ios).toMatchObject({ ok: true, grant: { kind: "view" } });
     expect(worker).toMatchObject({ ok: true, grant: { kind: "work" } });
-    expect(unidentifiedView).toMatchObject({ ok: false, refused: "unknown" });
+    expect(unidentifiedView).toMatchObject({ ok: true, grant: { kind: "view" } });
     expect(claimAndroid(pairing, createKeyIdentity("Android phone"))).toMatchObject({
       ok: true,
       grant: { kind: "view" },
@@ -366,8 +366,8 @@ describe("Android pairing identity durability", () => {
     expect(() => pairing.setPush(ios.grant.deviceId, null)).not.toThrow();
   });
 
-  // Intent: INA-36 requires known non-Android devices to remain usable when Android metadata is unreadable.
-  it("admits known iOS and work devices but not unidentified views when Android records are unreadable", () => {
+  // Intent: A4 keeps paired non-Android views admitted when optional Android display metadata is unreadable.
+  it("admits non-Android views when Android display metadata is unreadable", () => {
     const { pairing, dir } = pairingAt();
     const iosIdentity = createKeyIdentity("iPhone");
     const workerIdentity = createKeyIdentity("Worker computer");
@@ -412,7 +412,10 @@ describe("Android pairing identity durability", () => {
       id: worker.grant.deviceId,
       kind: "work",
     });
-    expect(reopened.admit(shown(unidentifiedIdentity))).toBeNull();
+    expect(reopened.admit(shown(unidentifiedIdentity))).toMatchObject({
+      id: unidentified.grant.deviceId,
+      kind: "view",
+    });
   });
 
   // Intent: INA-36 preserves Android authority and existing iOS and worker behavior across record failures.
@@ -748,8 +751,8 @@ describe("Android pairing identity durability", () => {
     ).toMatchObject({ keyPin: androidIdentity.pin });
   });
 
-  // Intent: iOS pairing compatibility requires claims to fail closed when required fallback metadata is unreadable.
-  it("does not grant an iPhone when Android identity and display fallback are both unreadable", () => {
+  // Intent: A4 preserves a fresh iPhone claim when one readable identity record establishes it is not Android.
+  it("allows an iPhone claim when its key is absent from the readable identity file", () => {
     const dir = scratchDir("infinitary-android-pairing-");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
@@ -767,12 +770,13 @@ describe("Android pairing identity durability", () => {
       shown(identity),
     );
 
-    expect(result).toMatchObject({ ok: false, refused: "unknown" });
-    expect(pairing.list()).toEqual([]);
+    expect(result).toMatchObject({ ok: true, grant: { kind: "view" } });
+    expect(pairing.list()).toHaveLength(1);
+    expect(pairing.admit(shown(identity))).toMatchObject({ kind: "view", system: "ios" });
   });
 
-  // Intent: a desktop window must not receive a view grant that later admission will reject.
-  it("does not grant a desktop window view during an Android identity-store fault", () => {
+  // Intent: A4 preserves unrelated desktop joins when a readable identity file contains no Android key.
+  it("allows a fresh desktop view claim while one Android identity file is unreadable", () => {
     const dir = scratchDir("infinitary-android-pairing-");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
@@ -791,8 +795,68 @@ describe("Android pairing identity durability", () => {
       shown(identity, "127.0.0.1"),
     );
 
-    expect(result).toMatchObject({ ok: false, refused: "unknown" });
-    expect(pairing.list()).toEqual([]);
+    expect(result).toMatchObject({ ok: true, grant: { kind: "view" } });
+    expect(pairing.list()).toHaveLength(1);
+    expect(pairing.admit(shown(identity, "127.0.0.1"))).toMatchObject({
+      kind: "view",
+      system: "macos",
+    });
+  });
+
+  // Intent: A4 preserves an existing desktop view when the surviving identity file has no Android record.
+  it("admits an existing desktop view during one Android identity-file fault", () => {
+    const { pairing, dir } = pairingAt();
+    const identity = createKeyIdentity("Second Mac");
+    const invitation = pairing.invite({ kind: "mac" });
+    const claimed = pairing.claim(
+      {
+        code: parsePairingLink(invitation.link).code,
+        kind: "mac",
+        name: "Second Mac",
+        user: { name: "builder", uid: 502 },
+        system: "macos",
+        window: true,
+      },
+      shown(identity, "127.0.0.1"),
+    );
+    if (!claimed.ok) throw new Error("The desktop view must pair before the store fault.");
+    pairing.dispose();
+    writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
+
+    const reopened = pairingAt(dir).pairing;
+    expect(reopened.admit(shown(identity, "127.0.0.1"))).toMatchObject({
+      id: claimed.grant.deviceId,
+      kind: "view",
+      system: "macos",
+    });
+  });
+
+  // Intent: A4 keeps legacy view access when optional Android display data cannot be read.
+  it("admits a legacy iPhone with no saved system when Android display metadata is unreadable", () => {
+    const { pairing, dir } = pairingAt();
+    const identity = createKeyIdentity("iPhone");
+    const claimed = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "view" }).link).code,
+        kind: "view",
+        name: "iPhone",
+        system: "ios",
+      },
+      shown(identity),
+    );
+    if (!claimed.ok)
+      throw new Error("The iPhone view must pair before its system record is removed.");
+    const systems = JSON.parse(readFileSync(join(dir, SYSTEMS_FILE), "utf8"));
+    delete systems.devices[claimed.grant.deviceId];
+    writeFileSync(join(dir, SYSTEMS_FILE), JSON.stringify(systems));
+    writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), "{ unreadable");
+    pairing.dispose();
+
+    const reopened = pairingAt(dir).pairing;
+    expect(reopened.admit(shown(identity))).toMatchObject({
+      id: claimed.grant.deviceId,
+      kind: "view",
+    });
   });
 
   // Intent: INA-36 preserves iOS pairing when the Android identity store is unreadable.

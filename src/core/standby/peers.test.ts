@@ -621,8 +621,8 @@ describe("copies that reach each other", () => {
     ]);
   });
 
-  // A saved Android key must not inherit phone authority from stale iOS metadata.
-  it("refuses an Android pairing with stale iOS metadata and no display record when either identity survives", async () => {
+  // A saved Android key controls admission, while stale display metadata cannot veto a genuine iPhone.
+  it("uses key-bound identity rather than stale Android display metadata for standby phone admission", async () => {
     const mini = await computer("Mac mini", 1, async () => undefined);
     const sourceDir = scratchDir("infinitary-standby-phone-pairing-");
     const pairing = new DevicePairing({
@@ -663,6 +663,10 @@ describe("copies that reach each other", () => {
     systems.devices[androidPair.grant.deviceId] = systems.devices[iosPair.grant.deviceId];
     files["devices/devices.json"] = `${JSON.stringify(listed)}\n`;
     files[`devices/${SYSTEMS_FILE}`] = `${JSON.stringify(systems)}\n`;
+    files[`devices/${ANDROID_SYSTEMS_FILE}`] = `${JSON.stringify({
+      version: 1,
+      devices: { [iosPair.grant.deviceId]: { system: "android" } },
+    })}\n`;
     files[`devices/${ANDROID_PAIRINGS_FILE}`] = readFileSync(
       join(sourceDir, ANDROID_PAIRINGS_FILE),
       "utf8",
@@ -696,8 +700,11 @@ describe("copies that reach each other", () => {
     const copiedDevices = join(mini.workDir, STANDBY_DIR, STANDBY_COPY, "devices");
     const androidPairingsPath = join(copiedDevices, ANDROID_PAIRINGS_FILE);
     const androidAuthorityPath = join(copiedDevices, ANDROID_PAIRING_AUTHORITY_FILE);
+    const androidSystemsPath = join(copiedDevices, ANDROID_SYSTEMS_FILE);
 
     expect(await dialPhone(android)).toBe(401);
+    expect(await dialPhone(ios)).toBe(101);
+    writeFileSync(androidSystemsPath, "{ unreadable");
     expect(await dialPhone(ios)).toBe(101);
     rmSync(androidPairingsPath);
     expect(await dialPhone(android)).toBe(401);

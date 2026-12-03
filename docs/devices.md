@@ -24,8 +24,9 @@ The connection that carries a paired device's requests and pushes is `docs/conne
   Android display metadata is kept separately from `systems.json`, whose closed system enum older apps must still be able to read.
   `android-pairings.json` and `android-pairing-authority.json` independently bind Android authority to the paired key; both must save before a new pairing is published, and either preserves the restriction when the other or optional display metadata is unavailable.
   Only these key-bound records establish Android authority; display metadata and older unshipped formats do not.
-  A legacy iPhone with no system record can recover iOS on authenticated reconnect when both identity files are readable and neither identifies Android.
-  If exactly one identity file is unreadable, its readable sibling must have no Android record, and `systems.json` and `android-systems.json` must be readable with no Android record for that pairing.
+  A legacy iPhone with no system record can recover on authenticated reconnect when the key-bound identity decision establishes that it is not Android; optional display metadata cannot veto admission.
+  Both key-bound files save before an Android grant, so if one is unreadable the other file's absence for that device establishes a non-Android pairing, while a matching record preserves Android authority.
+  A conflicting key record or two unreadable identity files leave authority unknown and fail closed; `android-systems.json` never decides admission.
   Both identity records travel with a moved home and its standby copy, while older readers continue to ignore these separate files.
   A saved Android pairing remains authoritative on reconnect: a later hello cannot create or reclassify it.
   Older views receive mixed device lists, mutation replies, live pushes and replay without `system: android` unless they list `android-system`.
@@ -1166,7 +1167,8 @@ A computer that never said where it listens is nowhere a phone could reach, so i
 The phone keeps the list beside the home's addresses and number in its paired record; it keeps no record of the home and is never a copy itself.
 While the home is out of reach, Your computer in the phone's Settings shows Take over with each computer that keeps a copy (`PhoneTakeOverSection`; design skill `components/devices/PhoneView`, "Taking over").
 The phone reaches each one on its own link for phones, `/phone` beside the copies' `/copies`, pinned to that computer's own key (`StandbyPeers`, `src/core/standby/peers.ts`).
-That computer admits only a phone its copy of the record lists, by the phone's key and saved pairing identity (`devices/devices.json`, `devices/android-pairings.json`, `devices/android-pairing-authority.json`, `devices/systems.json`).
+That computer admits only a saved iOS view in its copy (`devices/devices.json`, `devices/systems.json`) and rejects a matching Android pairing by the same key-bound identity rule as the home (`devices/android-pairings.json`, `devices/android-pairing-authority.json`).
+The Android display file cannot veto an iPhone, and Android remains view-only rather than a standby phone.
 On that link the phone asks `inf:standby:offer` and shows what it answers in the words its own window uses: when its copy is from, whether it reaches the home, whether the home said it went to sleep or quit, each other copy and whether it may be newer, and whether the home told it what taking over needs (`phoneOffer`, `src/core/standby/takeOver.ts`).
 Take over on the phone asks once in place, then Face ID or the passcode, with no earlier confirmation reused, and asks `inf:standby:take-over` with an id of its own.
 That computer writes the ask as its own window would (`askTakeOver`), so the same work answers it and refuses it for the same reasons; an ask sent again with the same id after a dropped link is the same takeover, never a second one.
@@ -1575,8 +1577,10 @@ Beside it, in files of their own so a list an older app reads is still the list 
 A `systems.json` that cannot be read is never written over; its saved system records are unavailable until it can be read, while Android records in `android-systems.json` remain independent.
 An `android-systems.json` that cannot be read is never overwritten; key-bound Android pairing identities still grant their view-only authority, and known non-Android devices and computers that run work remain usable.
 Each `android-pairings.json` and `android-pairing-authority.json` record ties Android authority to the paired key independently of display metadata, so missing or unreadable system files cannot promote Android to desktop or iOS push access.
-If one key-bound identity file cannot be read, the other still identifies Android pairings; Android display records and unshipped formats never establish authority, and an Android view without either identity record fails closed.
-When both identity files are readable, a legacy iPhone whose system record is missing can restore its iOS classification by reconnecting; an Android pairing's saved identity always overrides a reported system.
+Both key-bound records save before an Android grant; a matching record without a conflict preserves Android authority, while absence from the readable file when its sibling is unreadable establishes that the pairing is not Android.
+A conflicting key record or two unreadable identity files leave authority unknown and fail closed; display records and unshipped formats never establish Android authority.
+A legacy iPhone with no system record can recover on authenticated reconnect when the key-bound identity decision establishes that it is not Android; optional Android display metadata cannot deny that view.
+A saved Android pairing always overrides a report.
 Home moves and standby copies carry both pairing identity records and both system files.
 A `pushes.json` that cannot be read is never written over, and until it can be no phone's cards are pushed.
 `user` is the macOS user a computer that runs work said it runs as, and `onThisMac` whether the device joined from this Mac itself, as the home found it: from its link when the look over SSH found it (above, "Where a computer joins from"), else from its socket; a list saved before either existed reads as it was.

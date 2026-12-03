@@ -15,6 +15,23 @@ import {
 
 type WriteFile = (file: string, value: unknown) => void;
 
+export function androidPairingIdentityFromRecords(
+  deviceId: string,
+  keyPin: string | undefined,
+  pairings: ReadonlyMap<string, AndroidPairingIdentity>,
+  authority: ReadonlyMap<string, AndroidPairingIdentity>,
+  pairingsReadable: boolean,
+  authorityReadable: boolean,
+): boolean | null {
+  const records = [pairings.get(deviceId), authority.get(deviceId)].filter(
+    (record): record is AndroidPairingIdentity => record !== undefined,
+  );
+  if (keyPin !== undefined && records.some((record) => record.keyPin !== keyPin)) return null;
+  if (records.length > 0) return true;
+  // Both records are saved before a grant, so one readable absence is conclusive.
+  return pairingsReadable || authorityReadable ? false : null;
+}
+
 /** Pre-A4 readers strictly decode `systems.json`, so Android identity and display use separate files. */
 export class DeviceSystems {
   private systems = new Map<string, SystemRecord>();
@@ -43,13 +60,14 @@ export class DeviceSystems {
   }
 
   androidPairingIdentity(deviceId: string, keyPin?: string): boolean | null {
-    const records = [
-      this.androidPairings.get(deviceId),
-      this.androidAuthority.get(deviceId),
-    ].filter((record): record is AndroidPairingIdentity => record !== undefined);
-    if (keyPin !== undefined && records.some((record) => record.keyPin !== keyPin)) return null;
-    if (records.length > 0) return true;
-    return this.androidPairingsUnreadable || this.androidAuthorityUnreadable ? null : false;
+    return androidPairingIdentityFromRecords(
+      deviceId,
+      keyPin,
+      this.androidPairings,
+      this.androidAuthority,
+      !this.androidPairingsUnreadable,
+      !this.androidAuthorityUnreadable,
+    );
   }
 
   saveAndroidPairing(deviceId: string, keyPin: string): boolean {
@@ -79,30 +97,17 @@ export class DeviceSystems {
     return true;
   }
 
-  canClaimView(system?: SystemRecord["system"]): boolean {
-    const pairingsReadable = !this.androidPairingsUnreadable;
-    const authorityReadable = !this.androidAuthorityUnreadable;
-    const identityStoresReadable = pairingsReadable && authorityReadable;
-    if (system === "android") return identityStoresReadable;
-    if (system === "ios")
-      return (
-        identityStoresReadable ||
-        (pairingsReadable !== authorityReadable &&
-          !this.systemsUnreadable &&
-          !this.androidUnreadable)
-      );
-    if (!identityStoresReadable) return false;
-    return system === undefined
-      ? !this.androidUnreadable
-      : !this.androidUnreadable || !this.systemsUnreadable;
+  canClaimView(system: SystemRecord["system"] | undefined, keyPin: string): boolean {
+    if (system === "android")
+      return !this.androidPairingsUnreadable && !this.androidAuthorityUnreadable;
+    return this.androidKeyIdentity(keyPin) === false;
   }
 
   canAdmitView(deviceId: string, keyPin: string, reportedSystem?: SystemRecord["system"]): boolean {
     const identity = this.androidPairingIdentity(deviceId, keyPin);
     if (identity === null) return this.legacyIosFallback(deviceId, reportedSystem);
     if (identity) return true;
-    const system = this.get(deviceId, keyPin)?.system;
-    return !this.androidUnreadable || Boolean(system) || reportedSystem === "ios";
+    return reportedSystem !== "android";
   }
 
   remove(deviceId: string): void {
@@ -283,6 +288,12 @@ export class DeviceSystems {
   }
 
   // Android pairings are published only after both key-bound identity records save.
+  private androidKeyIdentity(keyPin: string): boolean | null {
+    const records = [...this.androidPairings.values(), ...this.androidAuthority.values()];
+    if (records.some((record) => record.keyPin === keyPin)) return true;
+    return this.androidPairingsUnreadable && this.androidAuthorityUnreadable ? null : false;
+  }
+
   private legacyIosFallback(deviceId: string, reportedSystem?: SystemRecord["system"]): boolean {
     const savedSystem = this.systems.get(deviceId)?.system;
     return (

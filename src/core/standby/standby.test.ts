@@ -668,6 +668,7 @@ describe("taking over from a copy", () => {
       ownUid: 501,
     });
     let incrementalAndroidId = "";
+    let incrementalAndroidKeyPin = "";
     try {
       const identity = createKeyIdentity("Android phone");
       const invitation = sourcePairing.invite({ kind: "view" });
@@ -682,6 +683,7 @@ describe("taking over from a copy", () => {
       );
       if (!claimed.ok) throw new Error("The incremental Android pairing must be saved first.");
       incrementalAndroidId = claimed.grant.deviceId;
+      incrementalAndroidKeyPin = identity.pin;
     } finally {
       sourcePairing.dispose();
     }
@@ -775,6 +777,12 @@ describe("taking over from a copy", () => {
     const manifest = JSON.parse(readFileSync(join(files, HOME_MOVE_MANIFEST), "utf8"));
     expect(manifest.projects).toEqual(facts(at).projects);
     expect(manifest.name).toBe("MacBook Pro");
+    for (const file of [ANDROID_PAIRINGS_FILE, ANDROID_PAIRING_AUTHORITY_FILE]) {
+      const promoted = JSON.parse(readFileSync(join(files, "devices", file), "utf8"));
+      expect(promoted.devices[incrementalAndroidId]).toEqual({
+        keyPin: incrementalAndroidKeyPin,
+      });
+    }
     const promotedPairing = new DevicePairing({
       dir: join(files, "devices"),
       onProblem: () => {},

@@ -1110,14 +1110,19 @@ export class DevicePairing implements PairedDevices {
         ? link.locality === "this-mac"
         : this.dialsFromThisMac(on.socket.remoteAddress);
     const kind = joinedKind(link.kind, onThisMac, request.data.window === true, system);
-    if (kind === "view" && !request.data.again && !this.systems.canClaimView(system))
+    const devicePin = peerPin(on.socket);
+    if (
+      kind === "view" &&
+      !request.data.again &&
+      devicePin &&
+      !this.systems.canClaimView(system, devicePin)
+    )
       return refuse("unknown");
     // Work run as the home's own user on this Mac could read and change
     // everything the captain can: it must run as another user here.
     // On Windows the user says its identifier, and the home compares its own.
     if (deviceRunsWork(kind) && onThisMac && user && sameUser(user, this.ownUid, this.ownSid()))
       return refuse("same-user");
-    const devicePin = peerPin(on.socket);
     if (!devicePin) return refuse("unproven");
     const listed = this.entries.find((entry) => entry.keyPin === devicePin);
     const reached = reachedOn(on.socket);
