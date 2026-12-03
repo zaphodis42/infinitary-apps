@@ -447,11 +447,14 @@ An older build refuses the profile, because its migration history names a migrat
 ## What each device is
 
 The home keeps non-Android system and chip metadata in `devices/systems.json`, a file of its own beside the device list (`docs/devices.md`, "The saved list").
-It keeps Android system metadata in `devices/android-systems.json` and pairs Android authority to the device key in `devices/android-pairings.json`.
+It keeps Android display metadata in `devices/android-systems.json` and Android identity in the independent, key-bound files `devices/android-pairings.json` and `devices/android-pairing-authority.json`.
 The device list itself keeps its shape, so an older build reads it as before and never reads the new files.
 A `systems.json` this build cannot read is left as it is; non-Android devices read as computers, while saved Android pairings retain their view-only identity.
-Android pairing identity and Android display metadata are separate: a readable key-bound identity preserves Android view authority if `android-systems.json` is unreadable, and a readable Android-system record identifies an existing Android pairing if `android-pairings.json` is unreadable.
-When neither source establishes an identity, view admission fails closed.
+Either readable key-bound Android identity file preserves view-only authority if the other identity file or optional display metadata is unavailable; display metadata and unshipped formats do not establish Android authority.
+An Android view without either key-bound identity record cannot gain Android authority from display metadata or an unshipped format.
+A legacy iPhone with no system record can restore iOS on authenticated reconnect when both identity files are readable and neither identifies Android.
+If exactly one identity file is unreadable, its readable sibling must have no Android record, and `systems.json` and `android-systems.json` must be readable with no Android record for that pairing.
+A saved Android identity always overrides a report.
 The format revision therefore stays at 1.
 
 ## Where a phone's cards are pushed

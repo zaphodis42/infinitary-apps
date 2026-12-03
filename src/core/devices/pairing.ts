@@ -250,7 +250,6 @@ export class DevicePairing implements PairedDevices {
       (text) => this.onProblem(text),
     );
     this.load();
-    this.systems.rememberAndroidPairings(this.entries);
     this.loadSeen();
     this.loadHostTrust();
     this.loadPackageUpdateAddresses();

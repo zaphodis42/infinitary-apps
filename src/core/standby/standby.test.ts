@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -9,7 +9,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
+import { parsePairingLink } from "@shared/devices";
 import { HOME_MOVE_MANIFEST } from "@shared/homeMove";
 import {
   STANDBY_APPLY_ORDER,
@@ -26,9 +28,13 @@ import {
 import { recordDigest } from "../../../tests/helpers/recordDigest";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { DeviceOutOfReachError } from "../connection/connection";
-import { createKeyIdentity } from "../devices/identity";
+import { createKeyIdentity, type KeyIdentity } from "../devices/identity";
 import { DevicePairing } from "../devices/pairing";
-import { ANDROID_SYSTEMS_FILE } from "../devices/pairingRecords";
+import {
+  ANDROID_PAIRING_AUTHORITY_FILE,
+  ANDROID_PAIRINGS_FILE,
+  ANDROID_SYSTEMS_FILE,
+} from "../devices/pairingRecords";
 import { openDatabase } from "../storage/db";
 import { seedTask } from "../tasks/seedTask";
 import { TaskService } from "../tasks/taskService";
@@ -46,6 +52,16 @@ import {
 } from "./takeOver";
 import { readWal } from "./wal";
 import { TAKE_OVER_WORDS } from "./words";
+
+function presented(identity: KeyIdentity): IncomingMessage {
+  return {
+    headers: {},
+    socket: {
+      remoteAddress: "192.168.1.30",
+      getPeerX509Certificate: () => new X509Certificate(identity.cert),
+    },
+  } as unknown as IncomingMessage;
+}
 
 /**
  * Keeping a copy of the record on other computers (INF-4207 piece 7;
@@ -651,29 +667,47 @@ describe("taking over from a copy", () => {
       interfaces: () => ({}),
       ownUid: 501,
     });
+    let incrementalAndroidId = "";
     try {
-      sourcePairing.noteSystem("android-phone", { system: "android" });
+      const identity = createKeyIdentity("Android phone");
+      const invitation = sourcePairing.invite({ kind: "view" });
+      const claimed = sourcePairing.claim(
+        {
+          code: parsePairingLink(invitation.link).code,
+          kind: "view",
+          name: "Android phone",
+          system: "android",
+        },
+        presented(identity),
+      );
+      if (!claimed.ok) throw new Error("The incremental Android pairing must be saved first.");
+      incrementalAndroidId = claimed.grant.deviceId;
     } finally {
       sourcePairing.dispose();
     }
     await s.rescan();
     s.flush();
     await s.settled();
-    const sourceAndroidRecord = readFileSync(
-      join(at.userData, "devices", ANDROID_SYSTEMS_FILE),
-      "utf8",
+    const identityFiles = [
+      ANDROID_SYSTEMS_FILE,
+      ANDROID_PAIRINGS_FILE,
+      ANDROID_PAIRING_AUTHORITY_FILE,
+    ];
+    const sourceAndroidRecords = new Map(
+      identityFiles.map((file) => [file, readFileSync(join(at.userData, "devices", file), "utf8")]),
     );
-    const copyHasAndroidRecord = (copy: Computer) => {
-      const path = join(copyOf(copy), "devices", ANDROID_SYSTEMS_FILE);
-      return existsSync(path) && readFileSync(path, "utf8") === sourceAndroidRecord;
-    };
+    const copyHasAndroidRecords = (copy: Computer) =>
+      identityFiles.every((file) => {
+        const path = join(copyOf(copy), "devices", file);
+        return existsSync(path) && readFileSync(path, "utf8") === sourceAndroidRecords.get(file);
+      });
     await until(
       () =>
         state("one")?.state === "in-sync" &&
         state("two")?.state === "in-sync" &&
-        copyHasAndroidRecord(one) &&
-        copyHasAndroidRecord(two),
-      "incremental Android system record",
+        copyHasAndroidRecords(one) &&
+        copyHasAndroidRecords(two),
+      "incremental Android identity records",
     );
     expect(one.asks.filter((ask) => ask === STANDBY_FULL_ORDER)).toHaveLength(1);
     expect(one.asks).toContain(STANDBY_APPLY_ORDER);
@@ -684,9 +718,10 @@ describe("taking over from a copy", () => {
       ownUid: 501,
     });
     try {
-      expect(copiedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual(
-        MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
-      );
+      expect(copiedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual([
+        ...MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
+        { id: incrementalAndroidId, kind: "view", system: "android" },
+      ]);
     } finally {
       copiedPairing.dispose();
     }
@@ -747,9 +782,10 @@ describe("taking over from a copy", () => {
       ownUid: 501,
     });
     try {
-      expect(promotedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual(
-        MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
-      );
+      expect(promotedPairing.list().map(({ id, kind, system }) => ({ id, kind, system }))).toEqual([
+        ...MIXED_PAIRED_DEVICES.map((device) => ({ ...device, kind: "view" })),
+        { id: incrementalAndroidId, kind: "view", system: "android" },
+      ]);
     } finally {
       promotedPairing.dispose();
     }
