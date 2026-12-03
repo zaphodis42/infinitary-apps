@@ -206,28 +206,29 @@ describe("Settings -> Devices", () => {
   });
 
   // Intent: INA-36's Settings finding requires the Android row to match iOS and desktop identities.
-  it("shows Android as a phone beside unchanged iOS and desktop rows", () => {
+  it("keeps iOS and desktop labels and glyphs while identifying Android as a phone", () => {
     const android: DeviceView = { ...AIR, id: "android-row", name: "Pixel", system: "android" };
     const ios: DeviceView = { ...AIR, id: "ios-row", name: "iPhone", system: "ios" };
     const desktop: DeviceView = { ...AIR, id: "desktop-row", name: "Mac mini", system: "macos" };
-    const html = render({ devices: [android, ios, desktop] });
-    const rowFor = (id: string) => {
-      const start = html.indexOf(`data-device-row="${id}"`);
+    const selected = (device: DeviceView) => {
+      const html = render({ devices: [device], selection: device.id });
+      const start = html.indexOf(`data-device-row="${device.id}"`);
       const next = html.indexOf('class="fm-devices-row fm-devices-entry"', start + 1);
-      return html.slice(start, next < 0 ? undefined : next);
-    };
-    const topologyNode = (id: string) => {
-      const start = html.indexOf(`data-device-select="${id}"`);
-      const end = html.indexOf("</button>", start);
-      return html.slice(start, end);
+      const row = html.slice(start, next < 0 ? undefined : next);
+      const nodeStart = html.indexOf(`data-device-select="${device.id}"`);
+      const nodeEnd = html.indexOf("</button>", nodeStart);
+      return { row, node: html.slice(nodeStart, nodeEnd) };
     };
 
-    expect(words(rowFor(android.id))).toContain("a phone");
-    expect(topologyNode(android.id)).toContain('data-device-glyph="handset"');
-    expect(words(rowFor(ios.id))).toContain("a phone");
-    expect(topologyNode(ios.id)).toContain('data-device-glyph="handset"');
-    expect(words(rowFor(desktop.id))).toContain("a computer");
-    expect(topologyNode(desktop.id)).toContain('data-device-glyph="computer"');
+    const androidView = selected(android);
+    expect(words(androidView.row)).toContain("a phone");
+    expect(androidView.node).toContain('data-device-glyph="handset"');
+    const iosView = selected(ios);
+    expect(words(iosView.row)).toContain("a phone");
+    expect(iosView.node).toContain('data-device-glyph="handset"');
+    const desktopView = selected(desktop);
+    expect(words(desktopView.row)).toContain("a computer");
+    expect(desktopView.node).toContain('data-device-glyph="computer"');
   });
 
   it("says beside the way to add one that running as another user can read your home folder's files", () => {
