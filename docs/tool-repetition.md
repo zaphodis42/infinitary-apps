@@ -20,7 +20,8 @@ An incomplete or unavailable source supplies no positive repetition evidence.
 `SessionCompletionStore` owns the derived `completions.sqlite` adjunct in the task root, outside the copied session-record folder, including its source cursors, in-flight argument digests and pending compact observations.
 Each whole source line atomically commits its byte position, affected in-flight pairing and pending observation.
 Normal incremental scanning starts at the committed byte cursor and does not fingerprint earlier lines again.
-A bounded recovery read rebuilds only its transcript reply and recomputes the rolling digest against the stored proof.
+A recovery read reconstructs the transcript from byte zero through the worker's indexed byte checkpoint to recompute the saved digest.
+It returns only the bounded requested history through the pending event's source observation.
 New byte-zero stream activations keep a digest of the session identity and a rolling digest of derived observations, not their contents.
 A conversation's file name is its stable stream identity, so moving the task folder rebinds its location without recounting the kept recovery copy.
 If the existing deletion owner replaces a transcript, observation anchors at its new end and discards incomplete pairing, without replaying the rewritten content or inventing new completions.
@@ -45,11 +46,11 @@ Normal compaction, including Claude's compact summary, does not reset counts.
 
 The consumer accepts each stream's durable sequence in order, ignores redelivery and refuses gaps until the existing recovery path supplies them.
 For a worker event gap, the home asks only the current session for a prefix of at most 64 observations and the following source observation.
-The worker rebuilds this bounded reply only when its completion index records byte-zero activation and the source still reproduces the indexed digest.
+The worker returns this bounded reply only when its completion index records byte-zero activation and reconstructing through its indexed checkpoint reproduces the saved digest.
 The read uses the existing session record path without refreshing Claude's incremental transcript copy.
-The indexed source prefix must be no more than 16 MiB, and the stream no more than 4,096 indexed observations.
+Reconstruction is bounded to 16 MiB of indexed source and 4,096 observations; the reply contains at most 64 predecessors plus one join observation.
 Before applying any history, the home requires a complete, contiguous, stream-matched prefix whose next observation exactly matches the pending outbox event.
-It then sends only the missing prefix through the existing session listener and `TaskService` owner.
+It passes all predecessor observations through the existing session listener and `TaskService` owner; `TaskRepetitionStore` ignores sequences already accepted for that stream and consumes only the contiguous suffix.
 Legacy indexes, nonzero activation, changed or missing transcripts, and malformed prefixes still refuse without advancing either cursor.
 Its transaction commits the processed sequence, affected operation row, notice identity and the inbox's once-named wake together.
 The work-side source acknowledges its pending observation only after its downstream owner has kept it.

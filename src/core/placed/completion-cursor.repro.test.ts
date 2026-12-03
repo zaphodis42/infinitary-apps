@@ -34,6 +34,8 @@ import { PlacedSession } from "./placedSession";
 import { PlacedSessions } from "./placedSessions";
 import { WorkDevices } from "./workDevices";
 
+const EXPECTED_HISTORY_PREFIX_LIMIT = 64;
+const FIRST_FORBIDDEN_HISTORY_EVENT = EXPECTED_HISTORY_PREFIX_LIMIT + 2;
 const task = "synthetic-task";
 const device = "synthetic-worker";
 const stream = "current.jsonl";
@@ -155,6 +157,7 @@ async function scenario(
     historyReplies: HistoryMode[];
     terminalHandoffs: () => number;
     toolObservationHandoffs: () => number;
+    toolObservationSequences: () => number[];
     recordPathRefreshes: () => number;
     refusals: string[];
     beforeOutbox: Buffer;
@@ -334,10 +337,14 @@ async function scenario(
   );
   let terminalHandoffs = 0;
   let toolObservationHandoffs = 0;
+  const toolObservationSequences: number[] = [];
   const take = session.take.bind(session);
   session.take = async (event) => {
     if (event.type === "turn_ended") terminalHandoffs += 1;
-    if (event.type === "tool_observation") toolObservationHandoffs += 1;
+    if (event.type === "tool_observation") {
+      toolObservationHandoffs += 1;
+      toolObservationSequences.push(event.sequence);
+    }
     await take(event);
   };
   placed.session = session;
@@ -490,6 +497,7 @@ async function scenario(
       historyReplies,
       terminalHandoffs: () => terminalHandoffs,
       toolObservationHandoffs: () => toolObservationHandoffs,
+      toolObservationSequences: () => [...toolObservationSequences],
       recordPathRefreshes: () => recordPathRefreshes,
       refusals,
       beforeOutbox,
@@ -645,7 +653,8 @@ it("accepts the full 64-observation prefix only after matching its next source o
       toolObservationHandoffs,
       recordPathRefreshes,
     }) => {
-      expect(generated).toHaveLength(TOOL_OBSERVATION_HISTORY_MAX + 19);
+      expect(TOOL_OBSERVATION_HISTORY_MAX).toBe(EXPECTED_HISTORY_PREFIX_LIMIT);
+      expect(generated).toHaveLength(EXPECTED_HISTORY_PREFIX_LIMIT + 19);
       await attempt();
       expect(state()).toMatchObject({
         through: 303,
@@ -740,7 +749,7 @@ it("refuses a gap beyond the retained history limit without requesting history",
       const retained = outbox().equals(beforeOutbox);
       expect(retained).toBe(true);
       proofTrace({
-        refusedThrough: TOOL_OBSERVATION_HISTORY_MAX + 1,
+        refusedThrough: FIRST_FORBIDDEN_HISTORY_EVENT - 1,
         currentCursor: refused.cursor ?? null,
         previousCursor: refused.previous,
         workerKept: refused.workerKept,
@@ -748,7 +757,7 @@ it("refuses a gap beyond the retained history limit without requesting history",
         historyRequests,
       });
     },
-    TOOL_OBSERVATION_HISTORY_MAX + 2,
+    FIRST_FORBIDDEN_HISTORY_EVENT,
   );
 });
 
@@ -762,67 +771,87 @@ it.each([
 ] as const)(
   "refuses the %s malformed history without advancing either cursor or terminal completion",
   async (mode) => {
-    await scenario(false, mode, async ({
-      attempt,
-      state,
-      historyRequests,
-      historyReplies,
-      terminalHandoffs,
-      toolObservationHandoffs,
-      beforeOutbox,
-      outbox,
-    }) => {
-      await attempt();
-      const refused = state();
-      expect(refused).toMatchObject({
-        through: 156,
-        kept: 155,
-        ended: 147,
-        cursor: undefined,
-        previous: 15,
-        streaming: true,
-        workerKept: 147,
-        repetitionCount: undefined,
-        noticeCount: 0,
-        inboxCount: 0,
-      });
-      expect(historyRequests).toEqual([25]);
-      expect(historyReplies).toEqual([mode]);
-      expect(terminalHandoffs()).toBe(0);
-      expect(toolObservationHandoffs()).toBe(1);
-      const retained = outbox().equals(beforeOutbox);
-      expect(retained).toBe(true);
-      proofTrace({
-        refusedPrefix: mode,
-        homeThrough: refused.through,
-        taskEnded: refused.ended,
-        currentCursor: refused.cursor ?? null,
-        previousCursor: refused.previous,
-        workerKept: refused.workerKept,
-        outboxRetained: retained,
-      });
-    });
+    await scenario(
+      false,
+      mode,
+      async ({
+        attempt,
+        state,
+        historyRequests,
+        historyReplies,
+        terminalHandoffs,
+        toolObservationHandoffs,
+        beforeOutbox,
+        outbox,
+      }) => {
+        await attempt();
+        const refused = state();
+        expect(refused).toMatchObject({
+          through: 156,
+          kept: 155,
+          ended: 147,
+          cursor: undefined,
+          previous: 15,
+          streaming: true,
+          workerKept: 147,
+          repetitionCount: undefined,
+          noticeCount: 0,
+          inboxCount: 0,
+        });
+        expect(historyRequests).toEqual([25]);
+        expect(historyReplies).toEqual([mode]);
+        expect(terminalHandoffs()).toBe(0);
+        expect(toolObservationHandoffs()).toBe(1);
+        const retained = outbox().equals(beforeOutbox);
+        expect(retained).toBe(true);
+        proofTrace({
+          refusedPrefix: mode,
+          homeThrough: refused.through,
+          taskEnded: refused.ended,
+          currentCursor: refused.cursor ?? null,
+          previousCursor: refused.previous,
+          workerKept: refused.workerKept,
+          outboxRetained: retained,
+        });
+      },
+    );
   },
 );
 
 it("keeps the existing outbox and outer ledger control when the receiver already has inner 1–24", async () => {
-  await scenario(true, "none", async ({ attempt, state, requests, refusals, ready }) => {
-    await attempt();
-    expect(state()).toEqual({
-      through: 303,
-      kept: 303,
-      ended: 303,
-      cursor: 43,
-      previous: 15,
-      streaming: false,
-      workerKept: 303,
-      pending: [],
-      repetitionCount: undefined,
-      noticeCount: 0,
-      inboxCount: 0,
-    });
-    expect(ready()).toBe(true);
-    expect(requests).toHaveLength(1);
-    expect(refusals).toEqual([]);
-  });
+  await scenario(
+    true,
+    "none",
+    async ({
+      attempt,
+      state,
+      requests,
+      historyRequests,
+      toolObservationSequences,
+      refusals,
+      ready,
+    }) => {
+      await attempt();
+      expect(state()).toEqual({
+        through: 303,
+        kept: 303,
+        ended: 303,
+        cursor: 43,
+        previous: 15,
+        streaming: false,
+        workerKept: 303,
+        pending: [],
+        repetitionCount: undefined,
+        noticeCount: 0,
+        inboxCount: 0,
+      });
+      expect(ready()).toBe(true);
+      expect(requests).toHaveLength(1);
+      expect(historyRequests).toEqual([]);
+      expect(toolObservationSequences()).toEqual(
+        Array.from({ length: 19 }, (_, index) => 25 + index),
+      );
+      expect(refusals).toEqual([]);
+    },
+  );
 });
