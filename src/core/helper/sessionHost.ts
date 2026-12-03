@@ -647,7 +647,7 @@ export class SessionHost {
       if (!listsChange(this.options.homeChanges?.(), COMPLETION_HISTORY))
         return { history: null } as WorkOrderResponse<C>;
       const session = this.held.get(ask.task)?.session;
-      const path = await session?.recordPath({ refresh: true });
+      const path = await session?.recordPath();
       if (!path || basename(path) !== ask.stream) return { history: null } as WorkOrderResponse<C>;
       const history = SessionCompletionStore.readHistory(
         join(this.options.tasks.folders(ask.task).root, "completions.sqlite"),

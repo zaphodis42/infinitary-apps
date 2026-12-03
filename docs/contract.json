@@ -131874,7 +131874,7 @@
                 "through": {
                   "type": "integer",
                   "exclusiveMinimum": 0,
-                  "maximum": 64
+                  "maximum": 65
                 }
               },
               "required": [
@@ -131923,10 +131923,10 @@
                     "through": {
                       "type": "integer",
                       "exclusiveMinimum": 0,
-                      "maximum": 64
+                      "maximum": 65
                     },
                     "observations": {
-                      "maxItems": 64,
+                      "maxItems": 65,
                       "type": "array",
                       "items": {
                         "type": "object",

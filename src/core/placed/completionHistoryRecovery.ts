@@ -1,4 +1,9 @@
-import { TOOL_OBSERVATION_HISTORY_MAX, type ToolObservation } from "@shared/toolCompletion";
+import { isDeepStrictEqual } from "node:util";
+import {
+  TOOL_OBSERVATION_HISTORY_MAX,
+  TOOL_OBSERVATION_HISTORY_REPLY_MAX,
+  type ToolObservation,
+} from "@shared/toolCompletion";
 import { workOrders } from "@shared/work";
 import type { CompletionOrderingGapError } from "../storage/taskRepetitionStore";
 
@@ -28,11 +33,12 @@ export async function replayCompletionHistory({
     gap.expected > through ||
     through < 1 ||
     through > TOOL_OBSERVATION_HISTORY_MAX ||
+    event.sequence > TOOL_OBSERVATION_HISTORY_REPLY_MAX ||
     !supported
   )
     return false;
   const response = workOrders["inf:session:completion-history"].response.parse(
-    await ask({ task, stream: event.stream, through }),
+    await ask({ task, stream: event.stream, through: event.sequence }),
   );
   const history = response.history;
   if (
@@ -40,8 +46,8 @@ export async function replayCompletionHistory({
     history.stream !== event.stream ||
     history.activatedAt.offset !== 0 ||
     history.activatedAt.sequence !== 0 ||
-    history.through !== through ||
-    history.observations.length !== through
+    history.through !== event.sequence ||
+    history.observations.length !== event.sequence
   )
     return false;
   for (let index = 0; index < history.observations.length; index += 1) {
@@ -53,6 +59,9 @@ export async function replayCompletionHistory({
     )
       return false;
   }
-  for (const observation of history.observations) await take(observation);
+  // The source must prove the pending outbox event, but only its missing predecessors are replayed.
+  const next = history.observations[through];
+  if (!next || !isDeepStrictEqual(next, event)) return false;
+  for (const observation of history.observations.slice(0, through)) await take(observation);
   return true;
 }

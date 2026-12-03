@@ -941,7 +941,7 @@ export type SessionDeltaTail = { offset: number; pieces: Buffer[] };
 export function readSessionDelta(
   path: string,
   offset: number,
-  visit: (entry: JsonRecord, end: number, start: number) => void,
+  visit: (entry: JsonRecord, end: number) => void,
   tail?: SessionDeltaTail,
   endOffset?: number,
 ): { lines: number; bytes: number } {
@@ -957,7 +957,6 @@ export function readSessionDelta(
   const pieces: Buffer[] = tail?.pieces ?? [];
   try {
     while (position < limit) {
-      let lineStart = position - pieces.reduce((length, piece) => length + piece.length, 0);
       const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, limit - position));
       const count = readSync(fd, buffer, 0, buffer.length, position);
       if (count === 0) break;
@@ -970,10 +969,9 @@ export function readSessionDelta(
         const entry: unknown = text.trim() ? JSON.parse(text) : {};
         if (!entry || typeof entry !== "object" || Array.isArray(entry))
           throw new Error("The observed conversation contains an invalid source line");
-        visit(entry as JsonRecord, position + index + 1, lineStart);
+        visit(entry as JsonRecord, position + index + 1);
         lines += 1;
         start = index + 1;
-        lineStart = position + start;
       }
       if (start < count) pieces.push(buffer.subarray(start, count));
       position += count;

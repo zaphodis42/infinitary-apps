@@ -831,6 +831,9 @@ export const LIMITS: Record<string, Record<string, LimitEntry>> = {
     TOOL_OBSERVATION_HISTORY_MAX: physical(
       "a missing prefix beyond 64 observations is not transferred; the consumer keeps the gap blocked",
     ),
+    TOOL_OBSERVATION_HISTORY_REPLY_MAX: physical(
+      "the 64-observation recovery prefix carries one extra verified event to join the pending outbox event",
+    ),
   },
   "src/shared/voice.ts": {
     VOICE_CLIP_MAX_SAMPLES: physical("never met: capture stops at 120 s; past it, refused as too long"),

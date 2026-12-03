@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
-  TOOL_OBSERVATION_HISTORY_MAX,
+  TOOL_OBSERVATION_HISTORY_REPLY_MAX,
   type ToolObservation,
   type ToolObservationHistory,
   toolObservationHistorySchema,
@@ -112,7 +112,7 @@ export class SessionCompletionStore {
     if (
       !Number.isSafeInteger(through) ||
       through < 1 ||
-      through > TOOL_OBSERVATION_HISTORY_MAX ||
+      through > TOOL_OBSERVATION_HISTORY_REPLY_MAX ||
       !existsSync(sourcePath)
     )
       return undefined;
@@ -239,10 +239,11 @@ export class SessionCompletionStore {
     }
     if (this.tail?.path !== path || this.tail.state.offset < cursor.offset)
       this.tail = { path, state: { offset: cursor.offset, pieces: [] } };
+    const activatedAtByteZero = history?.activation_offset === 0 && cursor.offset === 0;
     const work = readSessionDelta(
       path,
       cursor.offset,
-      (entry, end, start) => {
+      (entry, end) => {
         this.db.transaction(() => {
           const current = this.db.prepare(COMPLETION_HISTORY_SQL.replayCursor).get(stream) as {
             offset: number;
@@ -251,8 +252,7 @@ export class SessionCompletionStore {
           if (end <= current.offset) return;
           if (history?.activation_digest === null) {
             if (
-              history.activation_offset !== 0 ||
-              start !== 0 ||
+              !activatedAtByteZero ||
               entry.type !== "session" ||
               typeof entry.id !== "string" ||
               entry.id.length === 0

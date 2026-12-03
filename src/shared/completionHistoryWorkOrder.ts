@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TOOL_OBSERVATION_HISTORY_MAX, toolObservationHistorySchema } from "./toolCompletion";
+import { TOOL_OBSERVATION_HISTORY_REPLY_MAX, toolObservationHistorySchema } from "./toolCompletion";
 import { placedTaskIdSchema } from "./workIdentity";
 
 export const completionHistoryWorkOrder = {
@@ -8,7 +8,7 @@ export const completionHistoryWorkOrder = {
     z.object({
       task: placedTaskIdSchema,
       stream: z.string().min(1).max(255),
-      through: z.number().int().positive().max(TOOL_OBSERVATION_HISTORY_MAX),
+      through: z.number().int().positive().max(TOOL_OBSERVATION_HISTORY_REPLY_MAX),
     }),
   ]),
   response: z.object({ history: toolObservationHistorySchema.nullable() }),

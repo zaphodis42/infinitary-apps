@@ -19,8 +19,9 @@ An incomplete or unavailable source supplies no positive repetition evidence.
 
 `SessionCompletionStore` owns the derived `completions.sqlite` adjunct in the task root, outside the copied session-record folder, including its source cursors, in-flight argument digests and pending compact observations.
 Each whole source line atomically commits its byte position, affected in-flight pairing and pending observation.
-A previously checkpointed source is rejected before content fingerprinting.
-New byte-zero stream activations keep a digest of the session identity and a rolling digest of derived observations, not their contents, so a later read can verify a bounded prefix against the transcript.
+Normal incremental scanning starts at the committed byte cursor and does not fingerprint earlier lines again.
+A bounded recovery read rebuilds only its transcript reply and recomputes the rolling digest against the stored proof.
+New byte-zero stream activations keep a digest of the session identity and a rolling digest of derived observations, not their contents.
 A conversation's file name is its stable stream identity, so moving the task folder rebinds its location without recounting the kept recovery copy.
 If the existing deletion owner replaces a transcript, observation anchors at its new end and discards incomplete pairing, without replaying the rewritten content or inventing new completions.
 The source's call and record references stay available for inspection, while transport identifiers and timestamps are excluded from content identity.
@@ -43,9 +44,12 @@ Delivered guidance retires the previous observation period's operation rows with
 Normal compaction, including Claude's compact summary, does not reset counts.
 
 The consumer accepts each stream's durable sequence in order, ignores redelivery and refuses gaps until the existing recovery path supplies them.
-For a worker event gap, the home asks only the current session for a prefix of at most 64 observations; the worker rebuilds it from the transcript only when its completion index records byte-zero activation and the source still reproduces the indexed digest.
+For a worker event gap, the home asks only the current session for a prefix of at most 64 observations and the following source observation.
+The worker rebuilds this bounded reply only when its completion index records byte-zero activation and the source still reproduces the indexed digest.
+The read uses the existing session record path without refreshing Claude's incremental transcript copy.
 The indexed source prefix must be no more than 16 MiB, and the stream no more than 4,096 indexed observations.
-The home accepts only a complete, contiguous, stream-matched prefix with that activation proof, then sends every observation through the existing session listener and `TaskService` owner.
+Before applying any history, the home requires a complete, contiguous, stream-matched prefix whose next observation exactly matches the pending outbox event.
+It then sends only the missing prefix through the existing session listener and `TaskService` owner.
 Legacy indexes, nonzero activation, changed or missing transcripts, and malformed prefixes still refuse without advancing either cursor.
 Its transaction commits the processed sequence, affected operation row, notice identity and the inbox's once-named wake together.
 The work-side source acknowledges its pending observation only after its downstream owner has kept it.
@@ -70,8 +74,10 @@ Raw pictures and argument values never appear in the wake.
 
 Across N completions, B new argument/result bytes, canonicalization work C and U current distinct operations, observation targets `O(B + C + N log(U+1))` work.
 Appending one completion does not enumerate or rehash previous conversation results or operation records.
-Task operation state is `O(U)` fixed-shape indexed rows, with durable source positions and only unacknowledged compact facts and in-flight pairs in the work-side adjunct.
+Task operation state is `O(U)` fixed-shape indexed rows, with one fixed-size activation and digest checkpoint per stream.
+The work-side adjunct keeps durable source positions, only unacknowledged compact facts and in-flight pairs.
 Observation retains no completed image buffers and imposes no approximate eviction of distinct operations.
 Period retirement deletes the previous period's derived operation rows; session records and inbox semantics stay unchanged.
 
 The behavior and deterministic work checks live in `src/core/pi/repetition.contract.test.ts`, including actual read-tool picture results, both source dialects, interleaving, changed errors, guidance, compaction, ordering, duplicate delivery and crash/restart.
+Synthetic bounded-history and outer-outbox retry checks live in `src/core/placed/completion-cursor.repro.test.ts`.

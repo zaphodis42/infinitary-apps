@@ -54,7 +54,9 @@ type HistoryMode =
   | "bad-order"
   | "duplicate-conflict"
   | "incomplete"
-  | "unproven-response";
+  | "unproven-response"
+  | "pending-mismatch"
+  | "maximum";
 const observe = (sequence: number, file = stream): ToolObservation => ({
   type: "tool_observation",
   stream: file,
@@ -150,6 +152,10 @@ async function scenario(
     duplicate: () => void;
     requests: number[][];
     historyRequests: number[];
+    historyReplies: HistoryMode[];
+    terminalHandoffs: () => number;
+    toolObservationHandoffs: () => number;
+    recordPathRefreshes: () => number;
     refusals: string[];
     beforeOutbox: Buffer;
     outbox: () => Buffer;
@@ -200,6 +206,7 @@ async function scenario(
   let completionIndex: SessionCompletionStore | undefined;
   let worker!: SessionHost;
   const historyRequests: number[] = [];
+  const historyReplies: HistoryMode[] = [];
   devices.attach({
     ask: async (_id, name, args) => {
       if (name === "inf:session:roster")
@@ -216,7 +223,8 @@ async function scenario(
         };
         const history = answer.history;
         if (!history) return answer;
-        if (historyMode === "bad-stream")
+        if (historyMode === "bad-stream") {
+          historyReplies.push(historyMode);
           return {
             history: {
               ...history,
@@ -225,11 +233,21 @@ async function scenario(
               ),
             },
           };
-        if (historyMode === "bad-order")
-          return { history: { ...history, observations: [...history.observations].reverse() } };
+        }
+        if (historyMode === "bad-order") {
+          const observations = [...history.observations];
+          const first = observations[0];
+          const second = observations[1];
+          if (!first || !second) return answer;
+          observations[0] = second;
+          observations[1] = first;
+          historyReplies.push(historyMode);
+          return { history: { ...history, observations } };
+        }
         if (historyMode === "duplicate-conflict") {
           const first = history.observations[0];
           if (first?.fact.kind !== "completed") return answer;
+          historyReplies.push(historyMode);
           return {
             history: {
               ...history,
@@ -241,10 +259,30 @@ async function scenario(
             },
           };
         }
-        if (historyMode === "incomplete")
+        if (historyMode === "incomplete") {
+          historyReplies.push(historyMode);
           return { history: { ...history, observations: history.observations.slice(0, -1) } };
-        if (historyMode === "unproven-response")
+        }
+        if (historyMode === "unproven-response") {
+          historyReplies.push(historyMode);
           return { history: { ...history, activatedAt: { offset: 1, sequence: 0 } } };
+        }
+        if (historyMode === "pending-mismatch") {
+          const nextIndex = history.observations.length - 1;
+          const next = history.observations[nextIndex];
+          if (next?.fact.kind !== "completed") return answer;
+          historyReplies.push(historyMode);
+          return {
+            history: {
+              ...history,
+              observations: history.observations.map((observation, index) =>
+                index === nextIndex
+                  ? { ...observation, fact: { ...next.fact, result: "conflicting-result" } }
+                  : observation,
+              ),
+            },
+          };
+        }
         return answer;
       }
       return noExternal();
@@ -294,6 +332,14 @@ async function scenario(
     profile,
     { sessionId: "synthetic-session", backend: "pi", controlProfile: profile, streaming: false },
   );
+  let terminalHandoffs = 0;
+  let toolObservationHandoffs = 0;
+  const take = session.take.bind(session);
+  session.take = async (event) => {
+    if (event.type === "turn_ended") terminalHandoffs += 1;
+    if (event.type === "tool_observation") toolObservationHandoffs += 1;
+    await take(event);
+  };
   placed.session = session;
   const unfollow = await followCompletions(
     session,
@@ -314,9 +360,10 @@ async function scenario(
     const store = new SessionCompletionStore(journalPath, () => 1_000);
     completionIndex = store;
     store.activate(sourcePath, baseline);
+    const generatedCount = historyMode === "maximum" ? firstCurrentSequence + 18 : 43;
     appendFileSync(
       sourcePath,
-      `${sourceEntries(43)
+      `${sourceEntries(generatedCount)
         .slice(1)
         .map((entry) => JSON.stringify(entry))
         .join("\n")}\n`,
@@ -361,8 +408,8 @@ async function scenario(
     if (seq === 156) event = { type: "turn_started", turn: 1, orderId: "synthetic-prompt" };
     if (seq >= 157 && seq <= 175) {
       event =
-        generated.length === 43 && firstCurrentSequence === 25
-          ? (generated[seq - 157 + 24] as ToolObservation)
+        generated.length >= firstCurrentSequence + 18
+          ? (generated[firstCurrentSequence - 1 + seq - 157] as ToolObservation)
           : observe(firstCurrentSequence + seq - 157);
     }
     if (seq === 303) event = { type: "turn_ended", turn: 1, outcome: "done", undelivered: [] };
@@ -393,7 +440,13 @@ async function scenario(
       return answer;
     },
   });
-  worker["hold"](task).session = fakeSession({ recordPath });
+  let recordPathRefreshes = 0;
+  const workerSession = fakeSession({ recordPath });
+  workerSession.recordPath = (options?: { refresh?: boolean }) => {
+    if (options?.refresh) recordPathRefreshes += 1;
+    return recordPath;
+  };
+  worker["hold"](task).session = workerSession;
   const query = db.prepare(
     "SELECT sequence FROM task_repetition_cursors WHERE task_id = ? AND stream = ?",
   );
@@ -434,6 +487,10 @@ async function scenario(
       },
       requests,
       historyRequests,
+      historyReplies,
+      terminalHandoffs: () => terminalHandoffs,
+      toolObservationHandoffs: () => toolObservationHandoffs,
+      recordPathRefreshes: () => recordPathRefreshes,
       refusals,
       beforeOutbox,
       outbox,
@@ -459,7 +516,20 @@ it("replays only source-backed byte-zero history through TaskService before the 
   await scenario(
     false,
     "valid",
-    async ({ attempt, state, notices, generated, duplicate, historyRequests, requests, ready }) => {
+    async ({
+      attempt,
+      state,
+      notices,
+      generated,
+      duplicate,
+      historyRequests,
+      historyReplies,
+      requests,
+      terminalHandoffs,
+      toolObservationHandoffs,
+      recordPathRefreshes,
+      ready,
+    }) => {
       expect(generated).toHaveLength(43);
       expect(generated.slice(0, 24).filter(({ fact }) => fact.kind === "guidance")).toHaveLength(2);
       expect(generated.slice(0, 24).filter(({ fact }) => fact.kind === "completed")).toHaveLength(
@@ -495,8 +565,14 @@ it("replays only source-backed byte-zero history through TaskService before the 
         noticeCount: 1,
         inboxCount: 1,
       });
-      expect(historyRequests).toEqual([24]);
-      expect(requests).toHaveLength(2);
+      expect(historyRequests).toEqual([25]);
+      const expectedOuterSequences = Array.from({ length: 156 }, (_, index) => 148 + index);
+      expect(requests).toEqual([expectedOuterSequences, expectedOuterSequences]);
+      expect(requests.flat().filter((sequence) => sequence === 303)).toHaveLength(2);
+      expect(terminalHandoffs()).toBe(1);
+      expect(toolObservationHandoffs()).toBe(44);
+      expect(recordPathRefreshes()).toBe(0);
+      expect(historyReplies).toEqual([]);
       expect(notices.map(({ count }) => count)).toEqual([3]);
       expect(ready()).toBe(true);
       duplicate();
@@ -508,8 +584,9 @@ it("replays only source-backed byte-zero history through TaskService before the 
         activation: { offset: 0, sequence: 0 },
         prefix: {
           first: generated[0]?.sequence,
-          through: historyRequests[0],
-          last: generated[23]?.sequence,
+          replayedThrough: historyRequests[0] - 1,
+          joinObservation: generated[24]?.sequence,
+          lastReplayed: generated[23]?.sequence,
           guidance: generated.slice(0, 24).filter(({ fact }) => fact.kind === "guidance").length,
           completions: generated.slice(0, 24).filter(({ fact }) => fact.kind === "completed")
             .length,
@@ -537,7 +614,10 @@ it("replays only source-backed byte-zero history through TaskService before the 
           inboxCount: afterRetry.inboxCount,
         },
         historyRequests,
-        outerRequests: requests.length,
+        outerRequests: requests,
+        terminalHandoffs: terminalHandoffs(),
+        toolObservationHandoffs: toolObservationHandoffs(),
+        recordPathRefreshes: recordPathRefreshes(),
         homeReady: ready(),
         notices: notices.map(({ count, identity }) => ({ count, identity })),
         duplicateReplay: {
@@ -547,6 +627,43 @@ it("replays only source-backed byte-zero history through TaskService before the 
         },
       });
     },
+  );
+});
+
+it("accepts the full 64-observation prefix only after matching its next source observation", async () => {
+  await scenario(
+    false,
+    "maximum",
+    async ({
+      attempt,
+      state,
+      generated,
+      historyRequests,
+      historyReplies,
+      requests,
+      terminalHandoffs,
+      toolObservationHandoffs,
+      recordPathRefreshes,
+    }) => {
+      expect(generated).toHaveLength(TOOL_OBSERVATION_HISTORY_MAX + 19);
+      await attempt();
+      expect(state()).toMatchObject({
+        through: 303,
+        kept: 303,
+        ended: 303,
+        cursor: TOOL_OBSERVATION_HISTORY_MAX + 19,
+        previous: 15,
+        workerKept: 303,
+        pending: [],
+      });
+      expect(historyRequests).toEqual([TOOL_OBSERVATION_HISTORY_MAX + 1]);
+      expect(historyReplies).toEqual([]);
+      expect(requests).toEqual([Array.from({ length: 156 }, (_, index) => 148 + index)]);
+      expect(terminalHandoffs()).toBe(1);
+      expect(toolObservationHandoffs()).toBe(TOOL_OBSERVATION_HISTORY_MAX + 20);
+      expect(recordPathRefreshes()).toBe(0);
+    },
+    TOOL_OBSERVATION_HISTORY_MAX + 1,
   );
 });
 
@@ -582,7 +699,7 @@ it("keeps a missing cursor blocked without byte-zero proof or an intact source",
           noticeCount: 0,
           inboxCount: 0,
         });
-        expect(historyRequests).toEqual(mode === "old-worker" ? [] : [24]);
+        expect(historyRequests).toEqual(mode === "old-worker" ? [] : [25]);
         const retained = outbox().equals(beforeOutbox);
         expect(retained).toBe(true);
         proofTrace({
@@ -641,10 +758,20 @@ it.each([
   "duplicate-conflict",
   "incomplete",
   "unproven-response",
+  "pending-mismatch",
 ] as const)(
-  "refuses the %s prefix without advancing either cursor or terminal completion",
+  "refuses the %s malformed history without advancing either cursor or terminal completion",
   async (mode) => {
-    await scenario(false, mode, async ({ attempt, state, beforeOutbox, outbox }) => {
+    await scenario(false, mode, async ({
+      attempt,
+      state,
+      historyRequests,
+      historyReplies,
+      terminalHandoffs,
+      toolObservationHandoffs,
+      beforeOutbox,
+      outbox,
+    }) => {
       await attempt();
       const refused = state();
       expect(refused).toMatchObject({
@@ -659,6 +786,10 @@ it.each([
         noticeCount: 0,
         inboxCount: 0,
       });
+      expect(historyRequests).toEqual([25]);
+      expect(historyReplies).toEqual([mode]);
+      expect(terminalHandoffs()).toBe(0);
+      expect(toolObservationHandoffs()).toBe(1);
       const retained = outbox().equals(beforeOutbox);
       expect(retained).toBe(true);
       proofTrace({
