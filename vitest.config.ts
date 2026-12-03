@@ -49,7 +49,8 @@ const isolatedUnit = [
   // Stands in for a failing disk by mocking node:fs and ./identity, which a
   // shared worker may already hold through another file's import.
   "src/core/devices/joinedHome.test.ts",
-  // Its rename fault must reach identity.writePrivate, not a helper loaded by another shared worker.
+  // An earlier unit test can cache the unmocked writer in the shared unit worker before the
+  // rename mock reaches it.
   "src/core/devices/pairingAndroidDurability.test.ts",
   "src/core/connection/preA4HostCompatibility.test.ts",
   "tests/classifier-clock.test.ts",
