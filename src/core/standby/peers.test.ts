@@ -723,6 +723,10 @@ describe("copies that reach each other", () => {
     expect(await dialPhone(android)).toBe(401);
     expect(await dialPhone(ios)).toBe(101);
 
+    rmSync(androidPairingsPath);
+    expect(await dialPhone(android)).toBe(401);
+    expect(await dialPhone(ios)).toBe(401);
+
     writeFileSync(androidPairingsPath, "{ unreadable");
     expect(await dialPhone(android)).toBe(401);
     expect(await dialPhone(ios)).toBe(401);

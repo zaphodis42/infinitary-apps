@@ -25,8 +25,9 @@ The connection that carries a paired device's requests and pushes is `docs/conne
   `android-pairings.json` and `android-pairing-authority.json` independently bind Android authority to the paired key; both must save before a new pairing is published, and either preserves the restriction when the other or optional display metadata is unavailable.
   Only these key-bound records establish Android authority; display metadata and older unshipped formats do not.
   A legacy iPhone with no system record can recover on authenticated reconnect when the key-bound identity decision establishes that it is not Android; optional display metadata cannot veto admission.
-  Both key-bound files save before an Android grant, so if one is unreadable the other file's absence for that device establishes a non-Android pairing, while a matching record preserves Android authority.
-  A conflicting key record or two unreadable identity files leave authority unknown and fail closed; `android-systems.json` never decides admission.
+  Both key-bound files save before an Android grant; only an existing, successfully decoded file can establish absence of an Android identity.
+  A readable sibling with no matching row settles a non-Android identity, but a missing source beside an unreadable source leaves authority unknown and fails closed; two absent sidecars are the older pre-A4 state.
+  Conflicting key records also leave authority unknown, and `android-systems.json` never decides admission.
   Both identity records travel with a moved home and its standby copy, while older readers continue to ignore these separate files.
   A saved Android pairing remains authoritative on reconnect: a later hello cannot create or reclassify it.
   Older views receive mixed device lists, mutation replies, live pushes and replay without `system: android` unless they list `android-system`.
@@ -1577,8 +1578,10 @@ Beside it, in files of their own so a list an older app reads is still the list 
 A `systems.json` that cannot be read is never written over; its saved system records are unavailable until it can be read, while Android records in `android-systems.json` remain independent.
 An `android-systems.json` that cannot be read is never overwritten; key-bound Android pairing identities still grant their view-only authority, and known non-Android devices and computers that run work remain usable.
 Each `android-pairings.json` and `android-pairing-authority.json` record ties Android authority to the paired key independently of display metadata, so missing or unreadable system files cannot promote Android to desktop or iOS push access.
-Both key-bound records save before an Android grant; a matching record without a conflict preserves Android authority, while absence from the readable file when its sibling is unreadable establishes that the pairing is not Android.
-A conflicting key record or two unreadable identity files leave authority unknown and fail closed; display records and unshipped formats never establish Android authority.
+Both key-bound records save before an Android grant; a matching record without a conflict preserves Android authority, while a readable file with no matching row settles a non-Android identity.
+A missing identity file is not a readable empty record: when its sibling is unreadable, authority is unknown and admission fails closed.
+Two absent sidecars are the older pre-A4 state; conflicting key records also leave authority unknown.
+Display records and unshipped formats never establish Android authority.
 A legacy iPhone with no system record can recover on authenticated reconnect when the key-bound identity decision establishes that it is not Android; optional Android display metadata cannot deny that view.
 A saved Android pairing always overrides a report.
 Home moves and standby copies carry both pairing identity records and both system files.

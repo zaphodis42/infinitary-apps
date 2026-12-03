@@ -14,22 +14,24 @@ import {
 } from "./pairingRecords";
 
 type WriteFile = (file: string, value: unknown) => void;
+export type IdentitySourceState = "readable" | "missing" | "unreadable";
 
 export function androidPairingIdentityFromRecords(
   deviceId: string,
   keyPin: string | undefined,
   pairings: ReadonlyMap<string, AndroidPairingIdentity>,
   authority: ReadonlyMap<string, AndroidPairingIdentity>,
-  pairingsReadable: boolean,
-  authorityReadable: boolean,
+  pairingsState: IdentitySourceState,
+  authorityState: IdentitySourceState,
 ): boolean | null {
   const records = [pairings.get(deviceId), authority.get(deviceId)].filter(
     (record): record is AndroidPairingIdentity => record !== undefined,
   );
   if (keyPin !== undefined && records.some((record) => record.keyPin !== keyPin)) return null;
   if (records.length > 0) return true;
-  // Both records are saved before a grant, so one readable absence is conclusive.
-  return pairingsReadable || authorityReadable ? false : null;
+  if (pairingsState === "readable" || authorityState === "readable") return false;
+  // Before A4, neither sidecar existed; a missing sibling beside a failed read is ambiguous.
+  return pairingsState === "missing" && authorityState === "missing" ? false : null;
 }
 
 /** Pre-A4 readers strictly decode `systems.json`, so Android identity and display use separate files. */
@@ -40,8 +42,8 @@ export class DeviceSystems {
   private androidAuthority = new Map<string, AndroidPairingIdentity>();
   private systemsUnreadable = false;
   private androidUnreadable = false;
-  private androidPairingsUnreadable = false;
-  private androidAuthorityUnreadable = false;
+  private androidPairingsState: IdentitySourceState = "missing";
+  private androidAuthorityState: IdentitySourceState = "missing";
 
   constructor(
     private readonly dir: string,
@@ -53,8 +55,7 @@ export class DeviceSystems {
 
   get(deviceId: string, keyPin?: string): SystemRecord | undefined {
     const identity = this.androidPairingIdentity(deviceId, keyPin);
-    if (identity === null)
-      return this.legacyIosFallback(deviceId) ? this.systems.get(deviceId) : undefined;
+    if (identity === null) return undefined;
     if (identity) return { ...this.android.get(deviceId), system: "android" };
     return this.systems.get(deviceId);
   }
@@ -65,13 +66,14 @@ export class DeviceSystems {
       keyPin,
       this.androidPairings,
       this.androidAuthority,
-      !this.androidPairingsUnreadable,
-      !this.androidAuthorityUnreadable,
+      this.androidPairingsState,
+      this.androidAuthorityState,
     );
   }
 
   saveAndroidPairing(deviceId: string, keyPin: string): boolean {
-    if (this.androidPairingsUnreadable || this.androidAuthorityUnreadable) return false;
+    if (this.androidPairingsState === "unreadable" || this.androidAuthorityState === "unreadable")
+      return false;
     const previousPairing = this.androidPairings.get(deviceId);
     const previousAuthority = this.androidAuthority.get(deviceId);
     if (
@@ -99,13 +101,15 @@ export class DeviceSystems {
 
   canClaimView(system: SystemRecord["system"] | undefined, keyPin: string): boolean {
     if (system === "android")
-      return !this.androidPairingsUnreadable && !this.androidAuthorityUnreadable;
+      return (
+        this.androidPairingsState !== "unreadable" && this.androidAuthorityState !== "unreadable"
+      );
     return this.androidKeyIdentity(keyPin) === false;
   }
 
   canAdmitView(deviceId: string, keyPin: string, reportedSystem?: SystemRecord["system"]): boolean {
     const identity = this.androidPairingIdentity(deviceId, keyPin);
-    if (identity === null) return this.legacyIosFallback(deviceId, reportedSystem);
+    if (identity === null) return false;
     if (identity) return true;
     return reportedSystem !== "android";
   }
@@ -115,8 +119,9 @@ export class DeviceSystems {
     if (this.android.delete(deviceId) && !this.androidUnreadable) this.saveAndroid();
     const removedPairing = this.androidPairings.delete(deviceId);
     const removedAuthority = this.androidAuthority.delete(deviceId);
-    if (removedPairing && !this.androidPairingsUnreadable) this.saveAndroidPairings();
-    if (removedAuthority && !this.androidAuthorityUnreadable) this.saveAndroidAuthority();
+    if (removedPairing && this.androidPairingsState !== "unreadable") this.saveAndroidPairings();
+    if (removedAuthority && this.androidAuthorityState !== "unreadable")
+      this.saveAndroidAuthority();
   }
 
   note(
@@ -124,17 +129,10 @@ export class DeviceSystems {
     said: SystemRecord,
     pairing: { kind: "mac" | "view" | "work"; keyPin: string } | undefined,
     pairingUnreadable: boolean,
-    newlyClaimed = false,
   ): boolean {
     if (pairingUnreadable || this.systemsUnreadable || !pairing) return false;
     const identity = this.androidPairingIdentity(deviceId, pairing.keyPin);
-    // A fresh key has no stored Android authority that its iOS claim could override.
-    const legacyIos =
-      pairing.kind === "view" &&
-      identity === null &&
-      said.system === "ios" &&
-      (newlyClaimed || this.legacyIosFallback(deviceId, said.system));
-    if (pairing.kind === "view" && identity === null && !legacyIos) return false;
+    if (pairing.kind === "view" && identity === null) return false;
     const isAndroid = identity === true;
     if (said.system === "android" && !isAndroid) return false;
     const reported =
@@ -205,31 +203,37 @@ export class DeviceSystems {
     }
     try {
       const path = join(this.dir, ANDROID_PAIRINGS_FILE);
-      if (existsSync(path))
-        this.androidPairings = new Map(
-          Object.entries(
-            androidPairingsFileSchema.parse(JSON.parse(readFileSync(path, "utf8"))).devices,
-          ),
-        );
-    } catch {
-      this.androidPairingsUnreadable = true;
-      // i18n-exempt: a log line, never shown
-      this.onProblem(
-        "Android pairing identities cannot be read; new Android pairings are refused.",
+      this.androidPairings = new Map(
+        Object.entries(
+          androidPairingsFileSchema.parse(JSON.parse(readFileSync(path, "utf8"))).devices,
+        ),
       );
+      this.androidPairingsState = "readable";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.androidPairingsState = "unreadable";
+        // i18n-exempt: a log line, never shown
+        this.onProblem(
+          "Android pairing identities cannot be read; new Android pairings are refused.",
+        );
+      }
     }
     try {
       const path = join(this.dir, ANDROID_PAIRING_AUTHORITY_FILE);
-      if (existsSync(path))
-        this.androidAuthority = new Map(
-          Object.entries(
-            androidPairingAuthorityFileSchema.parse(JSON.parse(readFileSync(path, "utf8"))).devices,
-          ),
+      this.androidAuthority = new Map(
+        Object.entries(
+          androidPairingAuthorityFileSchema.parse(JSON.parse(readFileSync(path, "utf8"))).devices,
+        ),
+      );
+      this.androidAuthorityState = "readable";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.androidAuthorityState = "unreadable";
+        // i18n-exempt: a log line, never shown
+        this.onProblem(
+          "Android pairing authority cannot be read; new Android pairings are refused.",
         );
-    } catch {
-      this.androidAuthorityUnreadable = true;
-      // i18n-exempt: a log line, never shown
-      this.onProblem("Android pairing authority cannot be read; new Android pairings are refused.");
+      }
     }
     try {
       const path = join(this.dir, ANDROID_SYSTEMS_FILE);
@@ -247,7 +251,7 @@ export class DeviceSystems {
       );
     }
     // Restore a missing sibling only from the other key-bound identity record.
-    if (!this.androidPairingsUnreadable && !this.androidAuthorityUnreadable) {
+    if (this.androidPairingsState !== "unreadable" && this.androidAuthorityState !== "unreadable") {
       let missingPairings = false;
       let missingAuthority = false;
       for (const [deviceId, identity] of this.androidPairings) {
@@ -270,7 +274,7 @@ export class DeviceSystems {
         try {
           this.saveAndroidPairings();
         } catch (error) {
-          this.androidPairingsUnreadable = true;
+          this.androidPairingsState = "unreadable";
           // i18n-exempt: a log line, never shown
           this.onProblem(`could not keep Android pairing identities: ${(error as Error).message}`);
         }
@@ -279,7 +283,7 @@ export class DeviceSystems {
         try {
           this.saveAndroidAuthority();
         } catch (error) {
-          this.androidAuthorityUnreadable = true;
+          this.androidAuthorityState = "unreadable";
           // i18n-exempt: a log line, never shown
           this.onProblem(`could not keep Android pairing authority: ${(error as Error).message}`);
         }
@@ -291,20 +295,13 @@ export class DeviceSystems {
   private androidKeyIdentity(keyPin: string): boolean | null {
     const records = [...this.androidPairings.values(), ...this.androidAuthority.values()];
     if (records.some((record) => record.keyPin === keyPin)) return true;
-    return this.androidPairingsUnreadable && this.androidAuthorityUnreadable ? null : false;
-  }
-
-  private legacyIosFallback(deviceId: string, reportedSystem?: SystemRecord["system"]): boolean {
-    const savedSystem = this.systems.get(deviceId)?.system;
-    return (
-      this.androidPairingsUnreadable !== this.androidAuthorityUnreadable &&
-      !this.androidUnreadable &&
-      !this.systemsUnreadable &&
-      !this.androidPairings.has(deviceId) &&
-      !this.androidAuthority.has(deviceId) &&
-      this.android.get(deviceId)?.system !== "android" &&
-      (savedSystem === "ios" || (savedSystem === undefined && reportedSystem === "ios"))
-    );
+    if (
+      this.androidPairingsState === "readable" ||
+      this.androidAuthorityState === "readable" ||
+      (this.androidPairingsState === "missing" && this.androidAuthorityState === "missing")
+    )
+      return false;
+    return null;
   }
 
   private saveSystems(): void {
@@ -323,6 +320,7 @@ export class DeviceSystems {
       version: 1,
       devices: Object.fromEntries(this.androidPairings),
     });
+    this.androidPairingsState = "readable";
   }
 
   private saveAndroidAuthority(): void {
@@ -330,5 +328,6 @@ export class DeviceSystems {
       version: 1,
       devices: Object.fromEntries(this.androidAuthority),
     });
+    this.androidAuthorityState = "readable";
   }
 }

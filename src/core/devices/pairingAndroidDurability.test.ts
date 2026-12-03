@@ -50,6 +50,10 @@ function pairingAt(dir = scratchDir("infinitary-android-pairing-")) {
   return { pairing, dir };
 }
 
+function writeEmptyIdentityFile(dir: string, file: string): void {
+  writeFileSync(join(dir, file), JSON.stringify({ version: 1, devices: {} }));
+}
+
 function shown(identity: KeyIdentity, remoteAddress = "192.168.1.30"): IncomingMessage {
   return {
     headers: {},
@@ -219,7 +223,7 @@ describe("Android pairing identity durability", () => {
     const dir = scratchDir("infinitary-android-pairing-");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
-    writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), "{ unreadable");
+    writeFileSync(join(dir, ANDROID_PAIRING_AUTHORITY_FILE), "{ unreadable");
     const { pairing } = pairingAt(dir);
 
     expect(claimAndroid(pairing, createKeyIdentity("Android phone"))).toMatchObject({
@@ -227,6 +231,87 @@ describe("Android pairing identity durability", () => {
       refused: "unknown",
     });
     expect(pairing.list()).toEqual([]);
+  });
+
+  // Intent: docs/devices.md requires ambiguous stored Android identity to fail closed at home.
+  it("refuses an existing Android pairing when one identity file is missing and the other is unreadable", () => {
+    const { pairing, dir } = pairingAt();
+    const identity = createKeyIdentity("Android phone");
+    const iosIdentity = createKeyIdentity("iPhone");
+    const ios = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "view" }).link).code,
+        kind: "view",
+        name: "iPhone",
+        system: "ios",
+      },
+      shown(iosIdentity),
+    );
+    const paired = claimAndroid(pairing, identity);
+    if (!ios.ok || !paired.ok) throw new Error("Both phone pairings must be saved first.");
+    const systems = JSON.parse(readFileSync(join(dir, SYSTEMS_FILE), "utf8"));
+    delete systems.devices[ios.grant.deviceId];
+    writeFileSync(join(dir, SYSTEMS_FILE), JSON.stringify(systems));
+    pairing.dispose();
+
+    rmSync(join(dir, ANDROID_PAIRINGS_FILE));
+    writeFileSync(join(dir, ANDROID_PAIRING_AUTHORITY_FILE), "{ unreadable");
+    const reopened = pairingAt(dir).pairing;
+
+    expect(reopened.admit(shown(identity))).toBeNull();
+    expect(() => reopened.setPush(paired.grant.deviceId, null)).toThrow(
+      "Only a paired iOS device has its cards pushed.",
+    );
+    const invitation = reopened.invite({ kind: "mac" });
+    expect(
+      reopened.claim(
+        {
+          code: parsePairingLink(invitation.link).code,
+          kind: "mac",
+          name: "Android phone",
+          system: "ios",
+          again: true,
+        },
+        shown(identity),
+      ),
+    ).toMatchObject({ ok: false, refused: "unknown" });
+  });
+
+  // Intent: docs/devices.md requires key-bound identity, not a reported system, for phone admission.
+  it("does not recover a legacy iPhone when its identity sources are missing and unreadable", () => {
+    const { pairing, dir } = pairingAt();
+    const identity = createKeyIdentity("iPhone");
+    const paired = pairing.claim(
+      {
+        code: parsePairingLink(pairing.invite({ kind: "view" }).link).code,
+        kind: "view",
+        name: "iPhone",
+        system: "ios",
+      },
+      shown(identity),
+    );
+    if (!paired.ok) throw new Error("The iPhone pairing must be saved first.");
+    const systems = JSON.parse(readFileSync(join(dir, SYSTEMS_FILE), "utf8"));
+    delete systems.devices[paired.grant.deviceId];
+    writeFileSync(join(dir, SYSTEMS_FILE), JSON.stringify(systems));
+    pairing.dispose();
+    writeFileSync(join(dir, ANDROID_PAIRING_AUTHORITY_FILE), "{ unreadable");
+
+    const reopened = pairingAt(dir).pairing;
+    const invitation = reopened.invite({ kind: "mac" });
+    expect(
+      reopened.claim(
+        {
+          code: parsePairingLink(invitation.link).code,
+          kind: "mac",
+          name: "iPhone",
+          system: "ios",
+          again: true,
+        },
+        shown(identity),
+      ),
+    ).toMatchObject({ ok: false, refused: "unknown" });
+    expect(reopened.admit(shown(identity))).toBeNull();
   });
 
   // Intent: A4 keeps view claims independent of optional Android display metadata.
@@ -648,6 +733,7 @@ describe("Android pairing identity durability", () => {
     const systems = JSON.parse(readFileSync(join(dir, SYSTEMS_FILE), "utf8"));
     delete systems.devices[ios.grant.deviceId];
     writeFileSync(join(dir, SYSTEMS_FILE), JSON.stringify(systems));
+    writeEmptyIdentityFile(dir, ANDROID_PAIRING_AUTHORITY_FILE);
     writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
     const reopened = pairingAt(dir).pairing;
     const invitation = reopened.invite({ kind: "mac" });
@@ -756,6 +842,7 @@ describe("Android pairing identity durability", () => {
     const dir = scratchDir("infinitary-android-pairing-");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
+    writeEmptyIdentityFile(dir, ANDROID_PAIRING_AUTHORITY_FILE);
     writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), "{ unreadable");
     const { pairing } = pairingAt(dir);
     const identity = createKeyIdentity("iPhone");
@@ -780,6 +867,7 @@ describe("Android pairing identity durability", () => {
     const dir = scratchDir("infinitary-android-pairing-");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
+    writeEmptyIdentityFile(dir, ANDROID_PAIRING_AUTHORITY_FILE);
     const { pairing } = pairingAt(dir);
     const identity = createKeyIdentity("Second Mac");
     const invitation = pairing.invite({ kind: "mac" });
@@ -821,6 +909,7 @@ describe("Android pairing identity durability", () => {
     );
     if (!claimed.ok) throw new Error("The desktop view must pair before the store fault.");
     pairing.dispose();
+    writeEmptyIdentityFile(dir, ANDROID_PAIRING_AUTHORITY_FILE);
     writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
 
     const reopened = pairingAt(dir).pairing;
@@ -850,6 +939,7 @@ describe("Android pairing identity durability", () => {
     delete systems.devices[claimed.grant.deviceId];
     writeFileSync(join(dir, SYSTEMS_FILE), JSON.stringify(systems));
     writeFileSync(join(dir, ANDROID_SYSTEMS_FILE), "{ unreadable");
+    writeEmptyIdentityFile(dir, ANDROID_PAIRING_AUTHORITY_FILE);
     pairing.dispose();
 
     const reopened = pairingAt(dir).pairing;
@@ -864,6 +954,7 @@ describe("Android pairing identity durability", () => {
     const dir = scratchDir("infinitary-android-pairing-");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, ANDROID_PAIRINGS_FILE), "{ unreadable");
+    writeEmptyIdentityFile(dir, ANDROID_PAIRING_AUTHORITY_FILE);
     const { pairing } = pairingAt(dir);
     const identity = createKeyIdentity("iPhone");
     const invitation = pairing.invite({ kind: "view" });

@@ -37,7 +37,10 @@ import {
 } from "@shared/standbyPhone";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
-import { androidPairingIdentityFromRecords } from "../devices/deviceSystems";
+import {
+  androidPairingIdentityFromRecords,
+  type IdentitySourceState,
+} from "../devices/deviceSystems";
 import { type DeviceKey, type DialOptions, homeSocketUrl, pinnedAny } from "../devices/dial";
 import { peerPin, writePrivate } from "../devices/identity";
 import {
@@ -514,35 +517,33 @@ export class StandbyPeers {
       );
       const androidPairingsPath = this.recordFile(`devices/${ANDROID_PAIRINGS_FILE}`);
       const androidAuthorityPath = this.recordFile(`devices/${ANDROID_PAIRING_AUTHORITY_FILE}`);
-      let androidPairingsReadable = true;
-      let androidAuthorityReadable = true;
+      let androidPairingsState: IdentitySourceState = "missing";
+      let androidAuthorityState: IdentitySourceState = "missing";
       let androidPairings = new Map<string, AndroidPairingIdentity>();
       let androidAuthority = new Map<string, AndroidPairingIdentity>();
       try {
         androidPairings = new Map(
           Object.entries(
-            androidPairingsFileSchema.parse(
-              existsSync(androidPairingsPath)
-                ? JSON.parse(readFileSync(androidPairingsPath, "utf8"))
-                : { version: 1, devices: {} },
-            ).devices,
+            androidPairingsFileSchema.parse(JSON.parse(readFileSync(androidPairingsPath, "utf8")))
+              .devices,
           ),
         );
-      } catch {
-        androidPairingsReadable = false;
+        androidPairingsState = "readable";
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") androidPairingsState = "unreadable";
       }
       try {
         androidAuthority = new Map(
           Object.entries(
             androidPairingAuthorityFileSchema.parse(
-              existsSync(androidAuthorityPath)
-                ? JSON.parse(readFileSync(androidAuthorityPath, "utf8"))
-                : { version: 1, devices: {} },
+              JSON.parse(readFileSync(androidAuthorityPath, "utf8")),
             ).devices,
           ),
         );
-      } catch {
-        androidAuthorityReadable = false;
+        androidAuthorityState = "readable";
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+          androidAuthorityState = "unreadable";
       }
       return listed.devices.some(
         (device) =>
@@ -553,8 +554,8 @@ export class StandbyPeers {
             device.keyPin,
             androidPairings,
             androidAuthority,
-            androidPairingsReadable,
-            androidAuthorityReadable,
+            androidPairingsState,
+            androidAuthorityState,
           ) === false,
       );
     } catch {

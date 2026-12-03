@@ -451,7 +451,9 @@ It keeps Android display metadata in `devices/android-systems.json` and Android 
 The device list itself keeps its shape, so an older build reads it as before and never reads the new files.
 A `systems.json` this build cannot read is left as it is; non-Android devices read as computers, while saved Android pairings retain their view-only identity.
 Both key-bound identity files are written before an Android grant; a matching record without a conflict in either file preserves view-only authority, independently of display metadata.
-A missing identity file is a readable empty record, so if its sibling is unreadable, absence of the device from the readable file establishes that it is not Android; a matching record preserves Android, while a conflicting key or two unreadable files leave authority unknown and fail closed.
+A missing identity file is not a readable empty record.
+A matching record without conflict preserves Android, and a successfully read file with no matching row establishes a non-Android identity even when its sibling is unavailable.
+When one identity file is missing and the other unreadable, authority is unknown and admission fails closed; two absent sidecars are the older pre-A4 state, and conflicting key records also leave authority unknown.
 Display metadata and unshipped formats never establish Android authority, and `android-systems.json` never decides admission.
 A legacy iPhone with no system record can recover on authenticated reconnect when the key-bound identity decision establishes that it is not Android; optional Android display metadata cannot deny that view.
 A saved Android identity always overrides a report.
