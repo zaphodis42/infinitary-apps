@@ -515,7 +515,6 @@ export class StandbyPeers {
       const androidSystemsPath = this.recordFile(`devices/${ANDROID_SYSTEMS_FILE}`);
       const androidPairingsPath = this.recordFile(`devices/${ANDROID_PAIRINGS_FILE}`);
       const androidAuthorityPath = this.recordFile(`devices/${ANDROID_PAIRING_AUTHORITY_FILE}`);
-      let androidSystemsUnreadable = false;
       let androidPairingsUnreadable = false;
       let androidAuthorityUnreadable = false;
       let androidSystemIds = new Set<string>();
@@ -532,7 +531,7 @@ export class StandbyPeers {
           ),
         );
       } catch {
-        androidSystemsUnreadable = true;
+        // The key-bound identity files below govern admission; display metadata is optional.
       }
       try {
         androidPairingIds = new Set(
