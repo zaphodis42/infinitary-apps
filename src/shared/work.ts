@@ -19,6 +19,7 @@ import {
   stagedChangePresentationSchema,
 } from "./changePresentation";
 import { checkChangeInputSchema } from "./checkRepair";
+import { completionHistoryWorkOrder } from "./completionHistoryWorkOrder";
 import { crewResponseSchema } from "./crewResponses";
 import { crewSpeedSchema, speedSelectionSchema } from "./crewSpeed";
 import { cutOffSchema, fmEventSchema, turnFailedSchema } from "./events";
@@ -41,11 +42,7 @@ import { runbookSkillFilesSchema } from "./runbooks";
 import { sourceIdentitySchema } from "./selfSource";
 import { placedCompactionSchema } from "./summaryPoint";
 import { heldSignInSchema, taskBrowserFactSchema, taskBrowserFrameSchema } from "./taskBrowser";
-import {
-  TOOL_OBSERVATION_HISTORY_MAX,
-  toolObservationHistorySchema,
-  toolObservationSchema,
-} from "./toolCompletion";
+import { toolObservationSchema } from "./toolCompletion";
 import {
   bundledRefSchema,
   bundleSchema,
@@ -1318,18 +1315,7 @@ export const workOrders = {
         .max(100),
     }),
   },
-  /** A bounded, source-checked completion prefix, only for a current byte-zero activation. */
-  "inf:session:completion-history": {
-    effect: "read",
-    request: z.tuple([
-      z.object({
-        task: placedTaskIdSchema,
-        stream: z.string().min(1).max(255),
-        through: z.number().int().positive().max(TOOL_OBSERVATION_HISTORY_MAX),
-      }),
-    ]),
-    response: z.object({ history: toolObservationHistorySchema.nullable() }),
-  },
+  "inf:session:completion-history": completionHistoryWorkOrder,
   /**
    * Lets go of the live client at an idle boundary; the next prompt
    * reattaches. `idle` lets go only while nothing of the conversation runs,

@@ -43,7 +43,8 @@ Delivered guidance retires the previous observation period's operation rows with
 Normal compaction, including Claude's compact summary, does not reset counts.
 
 The consumer accepts each stream's durable sequence in order, ignores redelivery and refuses gaps until the existing recovery path supplies them.
-For a worker event gap, the home asks only the current session for a prefix of at most 64 observations; the worker rebuilds it from the transcript only when its completion index records byte-zero activation and the source still reproduces the indexed digest. The indexed source prefix must be no more than 16 MiB, and the stream no more than 4,096 indexed observations.
+For a worker event gap, the home asks only the current session for a prefix of at most 64 observations; the worker rebuilds it from the transcript only when its completion index records byte-zero activation and the source still reproduces the indexed digest.
+The indexed source prefix must be no more than 16 MiB, and the stream no more than 4,096 indexed observations.
 The home accepts only a complete, contiguous, stream-matched prefix with that activation proof, then sends every observation through the existing session listener and `TaskService` owner.
 Legacy indexes, nonzero activation, changed or missing transcripts, and malformed prefixes still refuse without advancing either cursor.
 Its transaction commits the processed sequence, affected operation row, notice identity and the inbox's once-named wake together.

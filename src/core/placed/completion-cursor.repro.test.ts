@@ -8,10 +8,14 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import Database from "better-sqlite3";
-import { PROTOCOL_VERSION } from "@shared/connection";
-import { type RepetitionNotice, type ToolObservation } from "@shared/toolCompletion";
+import { PROTOCOL_VERSION } from "@shared/ipc";
+import {
+  type RepetitionNotice,
+  TOOL_OBSERVATION_HISTORY_MAX,
+  type ToolObservation,
+} from "@shared/toolCompletion";
 import { type PlacedEvent, placedEventRecordSchema, workRequests } from "@shared/work";
+import Database from "better-sqlite3";
 import { expect, it } from "vitest";
 import { fakeSession } from "../../../tests/helpers/fakeSession";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
@@ -151,6 +155,7 @@ async function scenario(
     outbox: () => Buffer;
     ready: () => boolean;
   }) => Promise<void>,
+  firstCurrentSequence = 25,
 ) {
   const root = scratchDir("completion-cursor-");
   const db = openInMemoryDatabase();
@@ -174,10 +179,14 @@ async function scenario(
       task,
     );
   };
-  seedTask(tasks, { id: task, title: "Check desktop fixture files", status: "running", deviceId: device });
+  seedTask(tasks, {
+    id: task,
+    title: "Check desktop fixture files",
+    status: "running",
+    deviceId: device,
+  });
   for (let seq = 1; seq <= 15; seq++) tasks.observeTool(task, observe(seq, prior), enqueue);
-  if (hasPrefix)
-    for (let seq = 1; seq <= 24; seq++) tasks.observeTool(task, observe(seq), enqueue);
+  if (hasPrefix) for (let seq = 1; seq <= 24; seq++) tasks.observeTool(task, observe(seq), enqueue);
 
   const paths = appPathsFor(join(root, "home"));
   const ledger = new PlacedLedger(crewmatePlacedDir(paths, task));
@@ -220,7 +229,7 @@ async function scenario(
           return { history: { ...history, observations: [...history.observations].reverse() } };
         if (historyMode === "duplicate-conflict") {
           const first = history.observations[0];
-          if (!first || first.fact.kind !== "completed") return answer;
+          if (first?.fact.kind !== "completed") return answer;
           return {
             history: {
               ...history,
@@ -243,14 +252,16 @@ async function scenario(
     onWorkDevice: () => () => {},
     onViewDevice: () => () => {},
     welcomedNow: () => ({
-      versions: [[
-        device,
-        {
-          contract: PROTOCOL_VERSION,
-          takesWork: true,
-          changes: historyMode === "old-worker" ? [] : ["completion-history"],
-        },
-      ]],
+      versions: [
+        [
+          device,
+          {
+            contract: PROTOCOL_VERSION,
+            takesWork: true,
+            changes: historyMode === "old-worker" ? [] : ["completion-history"],
+          },
+        ],
+      ],
       work: [device],
       views: [],
     }),
@@ -295,11 +306,21 @@ async function scenario(
 
   if (historyMode !== "none") {
     mkdirSync(dirname(sourcePath), { recursive: true });
-    writeFileSync(sourcePath, `${JSON.stringify({ type: "session", id: "synthetic-session", version: 1 })}\n`);
+    writeFileSync(
+      sourcePath,
+      `${JSON.stringify({ type: "session", id: "synthetic-session", version: 1 })}\n`,
+    );
     const baseline = historyMode === "unproven" ? readFileSync(sourcePath).byteLength : 0;
-    const store = (completionIndex = new SessionCompletionStore(journalPath, () => 1_000));
+    const store = new SessionCompletionStore(journalPath, () => 1_000);
+    completionIndex = store;
     store.activate(sourcePath, baseline);
-    appendFileSync(sourcePath, `${sourceEntries(43).slice(1).map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+    appendFileSync(
+      sourcePath,
+      `${sourceEntries(43)
+        .slice(1)
+        .map((entry) => JSON.stringify(entry))
+        .join("\n")}\n`,
+    );
     store.scan(sourcePath, (event) => generated.push(event));
     if (historyMode === "truncated") {
       const content = readFileSync(sourcePath);
@@ -339,8 +360,10 @@ async function scenario(
     let event: PlacedEvent = { type: "turn_closed" };
     if (seq === 156) event = { type: "turn_started", turn: 1, orderId: "synthetic-prompt" };
     if (seq >= 157 && seq <= 175) {
-      const observations = generated.length === 43 ? generated : Array.from({ length: 43 }, (_, index) => observe(index + 1));
-      event = observations[seq - 157 + 24] as ToolObservation;
+      event =
+        generated.length === 43 && firstCurrentSequence === 25
+          ? (generated[seq - 157 + 24] as ToolObservation)
+          : observe(firstCurrentSequence + seq - 157);
     }
     if (seq === 303) event = { type: "turn_ended", turn: 1, outcome: "done", undelivered: [] };
     return placedEventRecordSchema.parse({ seq, at: seq, event });
@@ -356,7 +379,7 @@ async function scenario(
     tasks: held,
     factories: {},
     bind: noExternal,
-    homeChanges: () => historyMode === "unadvertised-home" ? [] : ["completion-history"],
+    homeChanges: () => (historyMode === "unadvertised-home" ? [] : ["completion-history"]),
     log: (line) => refusals.push(line),
     ask: async (channel, args) => {
       if (channel !== "inf:work:events") return noExternal();
@@ -371,13 +394,18 @@ async function scenario(
     },
   });
   worker["hold"](task).session = fakeSession({ recordPath });
-  const query = db.prepare("SELECT sequence FROM task_repetition_cursors WHERE task_id = ? AND stream = ?");
-  const cursor = (file: string) => (query.get(task, file) as { sequence: number } | undefined)?.sequence;
+  const query = db.prepare(
+    "SELECT sequence FROM task_repetition_cursors WHERE task_id = ? AND stream = ?",
+  );
+  const cursor = (file: string) =>
+    (query.get(task, file) as { sequence: number } | undefined)?.sequence;
   const operation = generated.find((event) => event.fact.kind === "completed")?.fact;
-  const repetition = () => operation?.kind === "completed"
-    ? db.prepare("SELECT count FROM task_repetitions WHERE task_id = ? AND operation = ?")
-        .get(task, operation.operation) as { count: number } | undefined
-    : undefined;
+  const repetition = () =>
+    operation?.kind === "completed"
+      ? (db
+          .prepare("SELECT count FROM task_repetitions WHERE task_id = ? AND operation = ?")
+          .get(task, operation.operation) as { count: number } | undefined)
+      : undefined;
   const state = () => ({
     through: placed.through,
     ...ledger.place(),
@@ -412,7 +440,9 @@ async function scenario(
       ready: () => receiver.ready(device, task),
       attempt: async () => {
         worker.reached();
-        await worker["flushed"](worker["held"].get(task)!);
+        const heldSession = worker["held"].get(task);
+        if (!heldSession) throw new Error("The synthetic worker session was not held");
+        await worker["flushed"](heldSession);
         await placed.chain;
       },
     });
@@ -426,91 +456,98 @@ async function scenario(
 }
 
 it("replays only source-backed byte-zero history through TaskService before the terminal event", async () => {
-  await scenario(false, "valid", async ({ attempt, state, notices, generated, duplicate, historyRequests, requests, ready }) => {
-    expect(generated).toHaveLength(43);
-    expect(generated.slice(0, 24).filter(({ fact }) => fact.kind === "guidance")).toHaveLength(2);
-    expect(generated.slice(0, 24).filter(({ fact }) => fact.kind === "completed")).toHaveLength(22);
-    await attempt();
-    const afterLostAck = state();
-    expect(afterLostAck).toEqual({
-      through: 303,
-      kept: 303,
-      ended: 303,
-      cursor: 43,
-      previous: 15,
-      streaming: false,
-      workerKept: 147,
-      pending: Array.from({ length: 156 }, (_, i) => 148 + i),
-      repetitionCount: 1,
-      noticeCount: 1,
-      inboxCount: 1,
-    });
-    await attempt();
-    const afterRetry = state();
-    expect(afterRetry).toEqual({
-      through: 303,
-      kept: 303,
-      ended: 303,
-      cursor: 43,
-      previous: 15,
-      streaming: false,
-      workerKept: 303,
-      pending: [],
-      repetitionCount: 1,
-      noticeCount: 1,
-      inboxCount: 1,
-    });
-    expect(historyRequests).toEqual([24]);
-    expect(requests).toHaveLength(2);
-    expect(notices.map(({ count }) => count)).toEqual([3]);
-    expect(ready()).toBe(true);
-    duplicate();
-    expect(state().repetitionCount).toBe(1);
-    expect(state().noticeCount).toBe(1);
-    expect(state().inboxCount).toBe(1);
-    proofTrace({
-      stream,
-      activation: { offset: 0, sequence: 0 },
-      prefix: {
-        first: generated[0]?.sequence,
-        through: historyRequests[0],
-        last: generated[23]?.sequence,
-        guidance: generated.slice(0, 24).filter(({ fact }) => fact.kind === "guidance").length,
-        completions: generated.slice(0, 24).filter(({ fact }) => fact.kind === "completed").length,
-      },
-      afterLostAck: {
-        homeThrough: afterLostAck.through,
-        taskEnded: afterLostAck.ended,
-        cursor: afterLostAck.cursor,
-        previousCursor: afterLostAck.previous,
-        workerKept: afterLostAck.workerKept,
-        pendingOutboxCount: afterLostAck.pending.length,
-        repetitionCount: afterLostAck.repetitionCount,
-        noticeCount: afterLostAck.noticeCount,
-        inboxCount: afterLostAck.inboxCount,
-      },
-      afterRetry: {
-        homeThrough: afterRetry.through,
-        taskEnded: afterRetry.ended,
-        cursor: afterRetry.cursor,
-        previousCursor: afterRetry.previous,
-        workerKept: afterRetry.workerKept,
-        pendingOutboxCount: afterRetry.pending.length,
-        repetitionCount: afterRetry.repetitionCount,
-        noticeCount: afterRetry.noticeCount,
-        inboxCount: afterRetry.inboxCount,
-      },
-      historyRequests,
-      outerRequests: requests.length,
-      homeReady: ready(),
-      notices: notices.map(({ count, identity }) => ({ count, identity })),
-      duplicateReplay: {
-        repetitionCount: state().repetitionCount,
-        noticeCount: state().noticeCount,
-        inboxCount: state().inboxCount,
-      },
-    });
-  });
+  await scenario(
+    false,
+    "valid",
+    async ({ attempt, state, notices, generated, duplicate, historyRequests, requests, ready }) => {
+      expect(generated).toHaveLength(43);
+      expect(generated.slice(0, 24).filter(({ fact }) => fact.kind === "guidance")).toHaveLength(2);
+      expect(generated.slice(0, 24).filter(({ fact }) => fact.kind === "completed")).toHaveLength(
+        22,
+      );
+      await attempt();
+      const afterLostAck = state();
+      expect(afterLostAck).toEqual({
+        through: 303,
+        kept: 303,
+        ended: 303,
+        cursor: 43,
+        previous: 15,
+        streaming: false,
+        workerKept: 147,
+        pending: Array.from({ length: 156 }, (_, i) => 148 + i),
+        repetitionCount: 1,
+        noticeCount: 1,
+        inboxCount: 1,
+      });
+      await attempt();
+      const afterRetry = state();
+      expect(afterRetry).toEqual({
+        through: 303,
+        kept: 303,
+        ended: 303,
+        cursor: 43,
+        previous: 15,
+        streaming: false,
+        workerKept: 303,
+        pending: [],
+        repetitionCount: 1,
+        noticeCount: 1,
+        inboxCount: 1,
+      });
+      expect(historyRequests).toEqual([24]);
+      expect(requests).toHaveLength(2);
+      expect(notices.map(({ count }) => count)).toEqual([3]);
+      expect(ready()).toBe(true);
+      duplicate();
+      expect(state().repetitionCount).toBe(1);
+      expect(state().noticeCount).toBe(1);
+      expect(state().inboxCount).toBe(1);
+      proofTrace({
+        stream,
+        activation: { offset: 0, sequence: 0 },
+        prefix: {
+          first: generated[0]?.sequence,
+          through: historyRequests[0],
+          last: generated[23]?.sequence,
+          guidance: generated.slice(0, 24).filter(({ fact }) => fact.kind === "guidance").length,
+          completions: generated.slice(0, 24).filter(({ fact }) => fact.kind === "completed")
+            .length,
+        },
+        afterLostAck: {
+          homeThrough: afterLostAck.through,
+          taskEnded: afterLostAck.ended,
+          cursor: afterLostAck.cursor,
+          previousCursor: afterLostAck.previous,
+          workerKept: afterLostAck.workerKept,
+          pendingOutboxCount: afterLostAck.pending.length,
+          repetitionCount: afterLostAck.repetitionCount,
+          noticeCount: afterLostAck.noticeCount,
+          inboxCount: afterLostAck.inboxCount,
+        },
+        afterRetry: {
+          homeThrough: afterRetry.through,
+          taskEnded: afterRetry.ended,
+          cursor: afterRetry.cursor,
+          previousCursor: afterRetry.previous,
+          workerKept: afterRetry.workerKept,
+          pendingOutboxCount: afterRetry.pending.length,
+          repetitionCount: afterRetry.repetitionCount,
+          noticeCount: afterRetry.noticeCount,
+          inboxCount: afterRetry.inboxCount,
+        },
+        historyRequests,
+        outerRequests: requests.length,
+        homeReady: ready(),
+        notices: notices.map(({ count, identity }) => ({ count, identity })),
+        duplicateReplay: {
+          repetitionCount: state().repetitionCount,
+          noticeCount: state().noticeCount,
+          inboxCount: state().inboxCount,
+        },
+      });
+    },
+  );
 });
 
 it("keeps a missing cursor blocked without byte-zero proof or an intact source", async () => {
@@ -526,41 +563,85 @@ it("keeps a missing cursor blocked without byte-zero proof or an intact source",
     "missing-proof",
     "wrong-record",
   ] as const) {
-    await scenario(false, mode, async ({ attempt, state, historyRequests, beforeOutbox, outbox }) => {
+    await scenario(
+      false,
+      mode,
+      async ({ attempt, state, historyRequests, beforeOutbox, outbox }) => {
+        await attempt();
+        const refused = state();
+        expect(refused).toEqual({
+          through: 156,
+          kept: 155,
+          ended: 147,
+          cursor: undefined,
+          previous: 15,
+          streaming: true,
+          workerKept: 147,
+          pending: Array.from({ length: 156 }, (_, i) => 148 + i),
+          repetitionCount: undefined,
+          noticeCount: 0,
+          inboxCount: 0,
+        });
+        expect(historyRequests).toEqual(mode === "old-worker" ? [] : [24]);
+        const retained = outbox().equals(beforeOutbox);
+        expect(retained).toBe(true);
+        proofTrace({
+          refusedPrefix: mode,
+          homeThrough: refused.through,
+          taskEnded: refused.ended,
+          currentCursor: refused.cursor ?? null,
+          previousCursor: refused.previous,
+          workerKept: refused.workerKept,
+          pendingOutboxCount: refused.pending.length,
+          outboxRetained: retained,
+          historyRequests,
+        });
+      },
+    );
+  }
+});
+
+it("refuses a gap beyond the retained history limit without requesting history", async () => {
+  await scenario(
+    false,
+    "none",
+    async ({ attempt, state, historyRequests, beforeOutbox, outbox }) => {
       await attempt();
       const refused = state();
-      expect(refused).toEqual({
+      expect(refused).toMatchObject({
         through: 156,
-        kept: 155,
         ended: 147,
         cursor: undefined,
         previous: 15,
         streaming: true,
         workerKept: 147,
-        pending: Array.from({ length: 156 }, (_, i) => 148 + i),
         repetitionCount: undefined,
         noticeCount: 0,
         inboxCount: 0,
       });
-      expect(historyRequests).toEqual(mode === "old-worker" ? [] : [24]);
+      expect(historyRequests).toEqual([]);
       const retained = outbox().equals(beforeOutbox);
       expect(retained).toBe(true);
       proofTrace({
-        refusedPrefix: mode,
-        homeThrough: refused.through,
-        taskEnded: refused.ended,
+        refusedThrough: TOOL_OBSERVATION_HISTORY_MAX + 1,
         currentCursor: refused.cursor ?? null,
         previousCursor: refused.previous,
         workerKept: refused.workerKept,
-        pendingOutboxCount: refused.pending.length,
         outboxRetained: retained,
         historyRequests,
       });
-    });
-  }
+    },
+    TOOL_OBSERVATION_HISTORY_MAX + 2,
+  );
 });
 
-it.each(["bad-stream", "bad-order", "duplicate-conflict", "incomplete", "unproven-response"] as const)(
+it.each([
+  "bad-stream",
+  "bad-order",
+  "duplicate-conflict",
+  "incomplete",
+  "unproven-response",
+] as const)(
   "refuses the %s prefix without advancing either cursor or terminal completion",
   async (mode) => {
     await scenario(false, mode, async ({ attempt, state, beforeOutbox, outbox }) => {

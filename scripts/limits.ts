@@ -511,6 +511,14 @@ export const LIMITS: Record<string, Record<string, LimitEntry>> = {
   "src/core/storage/scheduleStore.ts": {
     RUN_RETENTION_CAP: physical("the oldest settled runs are deleted for good"),
   },
+  "src/core/storage/sessionCompletionStore.ts": {
+    HISTORY_OBSERVATIONS_MAX: physical(
+      "history beyond 4,096 observations is not used for recovery; the consumer keeps the gap blocked",
+    ),
+    HISTORY_SOURCE_BYTES_MAX: physical(
+      "a source prefix beyond 16 MiB is not read for recovery; the consumer keeps the gap blocked",
+    ),
+  },
   "src/shared/ambientOwn.ts": {
     OWN_STYLE_NOTES_MAX: physical(
       "the style is refused in words naming its count and the bound; the first mate writes fewer or sparser parts and saves again",
@@ -818,6 +826,11 @@ export const LIMITS: Record<string, Record<string, LimitEntry>> = {
       rests: "consent",
       way: "the captain's approved Cost per task plan; a thinner window reads too few tasks and its count, never 0",
     },
+  },
+  "src/shared/toolCompletion.ts": {
+    TOOL_OBSERVATION_HISTORY_MAX: physical(
+      "a missing prefix beyond 64 observations is not transferred; the consumer keeps the gap blocked",
+    ),
   },
   "src/shared/voice.ts": {
     VOICE_CLIP_MAX_SAMPLES: physical("never met: capture stops at 120 s; past it, refused as too long"),

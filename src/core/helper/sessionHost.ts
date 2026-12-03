@@ -53,7 +53,6 @@ import { type SelfSourceReader, sourceContext } from "../selfSource/resolve";
 import { serveAnswerFiles } from "../session/answerFiles";
 import { SESSION_COMPACTION } from "../session/compaction";
 import { followCompletions } from "../session/followCompletions";
-import { SessionCompletionStore } from "../storage/sessionCompletionStore";
 import { APP_TOOL_REQUESTS, OpenReads } from "../session/openReads";
 import type { PersonalVersion } from "../session/personalSet";
 import {
@@ -72,6 +71,7 @@ import {
 } from "../session/session";
 import { bindTools, type CrewmateTool, OutcomeUnknownError } from "../session/tools";
 import { changeRecoveryCheck, sameNames } from "../session/workRecovery";
+import { SessionCompletionStore } from "../storage/sessionCompletionStore";
 import { HANDOVER_IN_DIR_NAME } from "../tasks/handoverFiles";
 import { type CommitName, withCommitName } from "../workspace/commitName";
 import { keepOrdered, type PersonalCopy } from "./personalCopy";

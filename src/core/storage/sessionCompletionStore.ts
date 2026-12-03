@@ -3,9 +3,9 @@ import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   TOOL_OBSERVATION_HISTORY_MAX,
-  toolObservationHistorySchema,
   type ToolObservation,
   type ToolObservationHistory,
+  toolObservationHistorySchema,
 } from "@shared/toolCompletion";
 import Database from "better-sqlite3";
 import { completionDigest } from "../session/completionFingerprint";
@@ -34,6 +34,20 @@ type HistoryCheckpoint = {
   digest: string;
 };
 type SourceCursor = { path: string; inode: number; offset: number; sequence: number };
+
+// i18n-exempt: SQL statements are internal storage syntax, not words shown to people.
+const COMPLETION_HISTORY_SQL = {
+  hasCursor: "SELECT 1 FROM cursors WHERE stream = ?",
+  insert: "INSERT INTO completion_history VALUES (?, ?, NULL, 0, ?)",
+  cursor: "SELECT path, inode, offset, sequence FROM cursors WHERE stream = ?",
+  checkpoint:
+    "SELECT activation_offset, activation_digest, sequence, digest FROM completion_history WHERE stream = ?",
+  replayCursor: "SELECT offset, sequence FROM cursors WHERE stream = ?",
+  scanCursor: "SELECT offset, inode, sequence FROM cursors WHERE stream = ?",
+  delete: "DELETE FROM completion_history WHERE stream = ?",
+  activation: "UPDATE completion_history SET activation_digest = ?, digest = ? WHERE stream = ?",
+  advance: "UPDATE completion_history SET sequence = ?, digest = ? WHERE stream = ?",
+} as const;
 
 export class SessionCompletionStore {
   private readonly db: Database.Database;
@@ -70,13 +84,15 @@ export class SessionCompletionStore {
     const stream = basename(path);
     const firstActivation = !this.db.prepare("SELECT 1 FROM cursors LIMIT 1").get();
     const inode = existsSync(path) ? statSync(path).ino : 0;
-    const existing = this.db.prepare("SELECT 1 FROM cursors WHERE stream = ?").get(stream);
+    const existing = this.db.prepare(COMPLETION_HISTORY_SQL.hasCursor).get(stream);
     if (!existing) {
       const offset = firstActivation ? (baseline ?? sessionCompleteOffset(path)) : 0;
       this.db.transaction(() => {
-        this.db.prepare("INSERT INTO cursors VALUES (?, ?, ?, ?, 0)").run(stream, path, inode, offset);
         this.db
-          .prepare("INSERT INTO completion_history VALUES (?, ?, NULL, 0, ?)")
+          .prepare("INSERT INTO cursors VALUES (?, ?, ?, ?, 0)")
+          .run(stream, path, inode, offset);
+        this.db
+          .prepare(COMPLETION_HISTORY_SQL.insert)
           .run(stream, offset, historySeed(stream, offset, ""));
       })();
     }
@@ -105,14 +121,12 @@ export class SessionCompletionStore {
     try {
       sourceDb = new Database(journalPath, { readonly: true, fileMustExist: true });
       const stream = basename(sourcePath);
-      const cursor = sourceDb
-        .prepare("SELECT path, inode, offset, sequence FROM cursors WHERE stream = ?")
-        .get(stream) as SourceCursor | undefined;
-      const proof = sourceDb
-        .prepare(
-          "SELECT activation_offset, activation_digest, sequence, digest FROM completion_history WHERE stream = ?",
-        )
-        .get(stream) as HistoryCheckpoint | undefined;
+      const cursor = sourceDb.prepare(COMPLETION_HISTORY_SQL.cursor).get(stream) as
+        | SourceCursor
+        | undefined;
+      const proof = sourceDb.prepare(COMPLETION_HISTORY_SQL.checkpoint).get(stream) as
+        | HistoryCheckpoint
+        | undefined;
       if (
         !cursor ||
         !proof ||
@@ -133,9 +147,9 @@ export class SessionCompletionStore {
       const observations: ToolObservation[] = [];
       replay.scan(sourcePath, (event) => observations.push(event), cursor.offset);
       const rebuilt = replay.history(stream);
-      const rebuiltCursor = replay.db
-        .prepare("SELECT offset, sequence FROM cursors WHERE stream = ?")
-        .get(stream) as { offset: number; sequence: number } | undefined;
+      const rebuiltCursor = replay.db.prepare(COMPLETION_HISTORY_SQL.replayCursor).get(stream) as
+        | { offset: number; sequence: number }
+        | undefined;
       if (
         replay.retainedSourceBytes !== 0 ||
         rebuiltCursor?.offset !== cursor.offset ||
@@ -193,16 +207,14 @@ export class SessionCompletionStore {
     this.activate(path);
     this.drain(path, deliver);
     const stream = basename(path);
-    const cursor = this.db
-      .prepare("SELECT offset, inode, sequence FROM cursors WHERE stream = ?")
-      .get(stream) as {
+    const cursor = this.db.prepare(COMPLETION_HISTORY_SQL.scanCursor).get(stream) as {
       offset: number;
       inode: number;
       sequence: number;
     };
     let history = this.history(stream);
     if (history && history.sequence !== cursor.sequence) {
-      this.db.prepare("DELETE FROM completion_history WHERE stream = ?").run(stream);
+      this.db.prepare(COMPLETION_HISTORY_SQL.delete).run(stream);
       history = undefined;
     }
     if (existsSync(path)) {
@@ -217,7 +229,7 @@ export class SessionCompletionStore {
             .prepare("UPDATE cursors SET offset = ?, inode = ? WHERE stream = ?")
             .run(cursor.offset, source.ino, stream);
           this.db.prepare("DELETE FROM pairs WHERE stream = ?").run(stream);
-          this.db.prepare("DELETE FROM completion_history WHERE stream = ?").run(stream);
+          this.db.prepare(COMPLETION_HISTORY_SQL.delete).run(stream);
         })();
         history = undefined;
         this.tail = undefined;
@@ -232,9 +244,10 @@ export class SessionCompletionStore {
       cursor.offset,
       (entry, end, start) => {
         this.db.transaction(() => {
-          const current = this.db
-            .prepare("SELECT offset, sequence FROM cursors WHERE stream = ?")
-            .get(stream) as { offset: number; sequence: number };
+          const current = this.db.prepare(COMPLETION_HISTORY_SQL.replayCursor).get(stream) as {
+            offset: number;
+            sequence: number;
+          };
           if (end <= current.offset) return;
           if (history?.activation_digest === null) {
             if (
@@ -244,7 +257,7 @@ export class SessionCompletionStore {
               typeof entry.id !== "string" ||
               entry.id.length === 0
             ) {
-              this.db.prepare("DELETE FROM completion_history WHERE stream = ?").run(stream);
+              this.db.prepare(COMPLETION_HISTORY_SQL.delete).run(stream);
               history = undefined;
             } else {
               const activation = activationDigest(entry);
@@ -254,9 +267,7 @@ export class SessionCompletionStore {
                 digest: historySeed(stream, 0, activation),
               };
               this.db
-                .prepare(
-                  "UPDATE completion_history SET activation_digest = ?, digest = ? WHERE stream = ?",
-                )
+                .prepare(COMPLETION_HISTORY_SQL.activation)
                 .run(activation, history.digest, stream);
             }
           }
@@ -284,7 +295,7 @@ export class SessionCompletionStore {
               .run(stream, sequence, JSON.stringify(observation));
             if (history) {
               if (history.sequence + 1 !== sequence) {
-                this.db.prepare("DELETE FROM completion_history WHERE stream = ?").run(stream);
+                this.db.prepare(COMPLETION_HISTORY_SQL.delete).run(stream);
                 history = undefined;
               } else {
                 history = {
@@ -293,7 +304,7 @@ export class SessionCompletionStore {
                   digest: historyNext(history.digest, observation),
                 };
                 this.db
-                  .prepare("UPDATE completion_history SET sequence = ?, digest = ? WHERE stream = ?")
+                  .prepare(COMPLETION_HISTORY_SQL.advance)
                   .run(history.sequence, history.digest, stream);
               }
             }
@@ -313,11 +324,9 @@ export class SessionCompletionStore {
   }
 
   private history(stream: string): HistoryCheckpoint | undefined {
-    return this.db
-      .prepare(
-        "SELECT activation_offset, activation_digest, sequence, digest FROM completion_history WHERE stream = ?",
-      )
-      .get(stream) as HistoryCheckpoint | undefined;
+    return this.db.prepare(COMPLETION_HISTORY_SQL.checkpoint).get(stream) as
+      | HistoryCheckpoint
+      | undefined;
   }
 
   private readEntry(
