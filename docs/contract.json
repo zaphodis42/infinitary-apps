@@ -131854,6 +131854,178 @@
           ]
         }
       },
+      "inf:session:completion-history": {
+        "effect": "read",
+        "request": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "stream": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "through": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 65
+                }
+              },
+              "required": [
+                "task",
+                "stream",
+                "through"
+              ]
+            }
+          ],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "response": {
+          "type": "object",
+          "properties": {
+            "history": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "stream": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    },
+                    "activatedAt": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "sequence": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "offset",
+                        "sequence"
+                      ]
+                    },
+                    "through": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 65
+                    },
+                    "observations": {
+                      "maxItems": 65,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "tool_observation"
+                          },
+                          "stream": {
+                            "type": "string"
+                          },
+                          "sequence": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "number"
+                          },
+                          "fact": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "guidance"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "completed"
+                                  },
+                                  "callId": {
+                                    "type": "string"
+                                  },
+                                  "toolName": {
+                                    "type": "string"
+                                  },
+                                  "operation": {
+                                    "type": "string"
+                                  },
+                                  "result": {
+                                    "type": "string"
+                                  },
+                                  "failed": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "callId",
+                                  "toolName",
+                                  "operation",
+                                  "result"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "stream",
+                          "sequence",
+                          "source",
+                          "at",
+                          "fact"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "stream",
+                    "activatedAt",
+                    "through",
+                    "observations"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "history"
+          ]
+        }
+      },
       "inf:session:detach": {
         "effect": "change",
         "request": {

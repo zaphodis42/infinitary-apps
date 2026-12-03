@@ -24,6 +24,21 @@ export const toolObservationSchema = z.object({
   ]),
 });
 export type ToolObservation = z.infer<typeof toolObservationSchema>;
+
+export const TOOL_OBSERVATION_HISTORY_MAX = 64;
+// The reply carries one source observation beyond the replay prefix to prove its join.
+export const TOOL_OBSERVATION_HISTORY_REPLY_MAX = TOOL_OBSERVATION_HISTORY_MAX + 1;
+export const toolObservationHistorySchema = z.object({
+  stream: z.string().min(1).max(255),
+  activatedAt: z.object({
+    offset: z.number().int().nonnegative(),
+    sequence: z.number().int().nonnegative(),
+  }),
+  through: z.number().int().positive().max(TOOL_OBSERVATION_HISTORY_REPLY_MAX),
+  observations: z.array(toolObservationSchema).max(TOOL_OBSERVATION_HISTORY_REPLY_MAX),
+});
+export type ToolObservationHistory = z.infer<typeof toolObservationHistorySchema>;
+
 /**
  * Whether the repeated calls worked or failed. Their results are identical,
  * error flag included, so one outcome holds for every one of them; `unknown`

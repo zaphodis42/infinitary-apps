@@ -1,0 +1,15 @@
+{
+  "entries": [
+    {
+      "id": "completion-history-recovery",
+      "kind": "fix",
+      "area": "crewmates",
+      "title": "Worker tasks can finish after reconnecting",
+      "body": "When a worker's index proves byte-zero history, the first mate can reconcile a missing completion prefix without skipping sequence checks.",
+      "noPicture": "This restores the task's existing completion state without changing a screen or control.",
+      "noDocsSite": "The docs site does not need a page for this internal recovery behavior.",
+      "provenance": { "origin": "change" }
+    }
+  ],
+  "exclusions": []
+}

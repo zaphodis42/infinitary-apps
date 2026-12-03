@@ -19,6 +19,7 @@ import {
   stagedChangePresentationSchema,
 } from "./changePresentation";
 import { checkChangeInputSchema } from "./checkRepair";
+import { completionHistoryWorkOrder } from "./completionHistoryWorkOrder";
 import { crewResponseSchema } from "./crewResponses";
 import { crewSpeedSchema, speedSelectionSchema } from "./crewSpeed";
 import { cutOffSchema, fmEventSchema, turnFailedSchema } from "./events";
@@ -1314,6 +1315,7 @@ export const workOrders = {
         .max(100),
     }),
   },
+  "inf:session:completion-history": completionHistoryWorkOrder,
   /**
    * Lets go of the live client at an idle boundary; the next prompt
    * reattaches. `idle` lets go only while nothing of the conversation runs,

@@ -42,9 +42,11 @@ import type {
 } from "../session/session";
 import type { SecretUsesElsewhere } from "../session/tools";
 import type { TaskRecord, TaskRetentionFields } from "../storage/taskRecords";
+import { CompletionOrderingGapError } from "../storage/taskRepetitionStore";
 import { type KeptJobs, keptJobsAt } from "../tasks/keptJobs";
 import { TaskService } from "../tasks/taskService";
 import type { DependencyInstall } from "../workspace/workspaceService";
+import { replayCompletionHistory } from "./completionHistoryRecovery";
 import {
   type AnsweredWait,
   type CrewMachines,
@@ -134,6 +136,7 @@ const SECRET_BRINGS_ELSEWHERE = contractChange("secret-brings-elsewhere");
 /** Jobs the captain asked to keep running past a close (`kept-jobs.md`). */
 const KEPT_JOBS = contractChange("kept-jobs");
 const JOINED_CREW_PROMPT = contractChange("joined-crew-prompt");
+const COMPLETION_HISTORY = contractChange("completion-history");
 /** The idle form of the detach order (`idle-let-go.md`). */
 const IDLE_LET_GO = contractChange("idle-let-go");
 
@@ -1386,7 +1389,23 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
         // A continuation still needs its final tail, even when its client exited.
         if (type !== "continuation_ended") placed.record.cancelLive();
       }
-      await session.take(event);
+      try {
+        await session.take(event);
+      } catch (caught) {
+        if (!(caught instanceof CompletionOrderingGapError) || event.type !== "tool_observation")
+          throw caught;
+        const replayed = await replayCompletionHistory({
+          task: placed.task,
+          event,
+          gap: caught,
+          supported: this.listsChange(placed.deviceId, COMPLETION_HISTORY),
+          ask: (request) =>
+            this.options.devices.ask(placed.deviceId, "inf:session:completion-history", [request]),
+          take: (observation) => session.take(observation),
+        });
+        if (!replayed) throw caught;
+        await session.take(event);
+      }
       placed.through = record.seq;
       await this.settleSaid(placed);
       if (type === "turn_ended" || type === "continuation_ended") this.reopenIfOwed(placed);

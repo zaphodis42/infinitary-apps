@@ -44,6 +44,18 @@ export const REPETITION_WAKE_AT: Record<RepetitionOutcome, number> = {
   worked: 10,
 };
 
+export class CompletionOrderingGapError extends Error {
+  constructor(
+    readonly stream: string,
+    readonly expected: number,
+    readonly received: number,
+  ) {
+    // i18n-exempt: The ordering-gap text is a diagnostic, not UI copy.
+    super("Completion source has an ordering gap");
+    this.name = "CompletionOrderingGapError";
+  }
+}
+
 export class TaskRepetitionStore {
   constructor(private readonly db: AppDatabase) {}
 
@@ -60,7 +72,11 @@ export class TaskRepetitionStore {
       ).get(task, event.stream) as { sequence: number } | undefined;
       if (event.sequence <= (last?.sequence ?? 0)) return;
       if (event.sequence !== (last?.sequence ?? 0) + 1)
-        throw new Error("Completion source has an ordering gap");
+        throw new CompletionOrderingGapError(
+          event.stream,
+          (last?.sequence ?? 0) + 1,
+          event.sequence,
+        );
       if (event.fact.kind === "guidance") {
         prepared(this.db, "DELETE FROM task_repetitions WHERE task_id = ?").run(task);
       } else {

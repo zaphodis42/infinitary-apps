@@ -71,6 +71,7 @@ import {
 } from "../session/session";
 import { bindTools, type CrewmateTool, OutcomeUnknownError } from "../session/tools";
 import { changeRecoveryCheck, sameNames } from "../session/workRecovery";
+import { SessionCompletionStore } from "../storage/sessionCompletionStore";
 import { HANDOVER_IN_DIR_NAME } from "../tasks/handoverFiles";
 import { type CommitName, withCommitName } from "../workspace/commitName";
 import { keepOrdered, type PersonalCopy } from "./personalCopy";
@@ -263,6 +264,7 @@ export type OwnAccounts = {
 /** The crewmate tools a conversation here serves by asking its home: the app's own (`APP_TOOL_REQUESTS`). */
 const FORWARDED_TOOLS = new Set<string>(Object.keys(APP_TOOL_REQUESTS));
 const JOINED_CREW_PROMPT = contractChange("joined-crew-prompt");
+const COMPLETION_HISTORY = contractChange("completion-history");
 /** A home that draws an ask's how-to (`secret-ask-how.md`). */
 const SECRET_ASK_HOW = contractChange("secret-ask-how");
 
@@ -639,6 +641,20 @@ export class SessionHost {
         (read) => ({ tool: read.tool, waitedMs: Math.max(0, this.now() - read.since) }),
       );
       return { answered: answered.slice(0, 100) } as WorkOrderResponse<C>;
+    }
+    if (channel === "inf:session:completion-history") {
+      const [ask] = request as WorkOrderRequest<"inf:session:completion-history">;
+      if (!listsChange(this.options.homeChanges?.(), COMPLETION_HISTORY))
+        return { history: null } as WorkOrderResponse<C>;
+      const session = this.held.get(ask.task)?.session;
+      const path = await session?.recordPath();
+      if (!path || basename(path) !== ask.stream) return { history: null } as WorkOrderResponse<C>;
+      const history = SessionCompletionStore.readHistory(
+        join(this.options.tasks.folders(ask.task).root, "completions.sqlite"),
+        path,
+        ask.through,
+      );
+      return { history: history ?? null } as WorkOrderResponse<C>;
     }
     const [fields] = request as [{ task: string; orderId?: string }];
     if (channel === "inf:session:copy") {
